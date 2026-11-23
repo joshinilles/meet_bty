@@ -79,6 +79,14 @@ Titel und Länge oben, darunter ein Standbild aus dem Video (das Studio greift e
 aus dem Kasten tritt, mit durchsichtigem Play-Knopf; Antippen öffnet den Player. Solange nur das erste Video da ist, steht die
 zweite Kachel gestrichelt als „MEETmoment · kommt um 06:15“. Ohne Video des Tages ist der Block unsichtbar.
 
+**Aufnahme geht nicht mehr verloren** (seit 23. November 2026): Am 20. und 23.11. war das zweite Video beim Hochladen plötzlich
+weg – iOS hat die Seite wegen zu wenig Arbeitsspeicher neu geladen. Ursache: Für die Fassung ohne Titelkarte wurde das ganze
+Video mehrfach im Speicher kopiert, und das erste Video lag noch im Speicher. Jetzt schreibt das Studio für diese Fassung nur das
+kleine Inhaltsverzeichnis (moov) neu und hängt die Pakete als Ausschnitt der Originaldatei an (keine Kopie); beim Start einer
+neuen Aufnahme wird das vorige Video freigegeben. Zusätzlich wird jedes fertige Video auf dem Gerät gesichert (IndexedDB
+`meetstudio-rec`, je Video eines, bis zum nächsten Tag). Wird die Seite doch neu geladen, steht es in der Studio-Übersicht unter
+„Auf diesem Gerät gesichert“ und lässt sich mit „Öffnen“ wieder teilen und hochladen.
+
 **Meinen MEET-Moment festhalten** (seit 25. Oktober 2026): Die App begleitet die Stille Zeit – man hält den eigenen Moment fest,
 er bleibt auf dem Gerät (`localStorage` `meet:moments`, kein Ablauf, höchstens 300). Der Haken „darf anonym auf der MEET WALL
 erscheinen“ entscheidet weiterhin, ob er auf die Wand kommt; gesendet wird er wie bisher ans Team (Netlify Forms).

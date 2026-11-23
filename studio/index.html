@@ -224,6 +224,11 @@ textarea.cap:focus{border-color:var(--pink)}
         <div class="meta"><span class="pill">06:15</span><strong>Video 2 · MEETmoment</strong><small>Wo Gott uns im Text begegnet ist</small><small class="webmark" id="web2" hidden></small></div>
       </button>
     </div>
+    <!-- Aufnahmen von heute, die noch auf diesem Gerät gesichert sind (falls die Seite neu geladen wurde) -->
+    <div class="web" id="stashHome" hidden>
+      <div class="web-head"><span class="lab lime">Auf diesem Gerät gesichert</span><span class="hint">Aufnahmen von heute</span></div>
+      <div class="stack" id="stashList"></div>
+    </div>
     <!-- Was heute schon auf meet-bty.com steht – und der Weg, es wieder von der Startseite zu nehmen -->
     <div class="web" id="webHome" hidden>
       <div class="web-head"><span class="lab lime">Heute auf meet-bty.com</span><span class="hint" id="webHomeState"></span></div>
@@ -958,6 +963,7 @@ async function restartCamera() {
 function stopCamera() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } cam.srcObject = null; }
 
 async function enterStage(v) {
+  dropResult(); /* das vorige Video nicht mehr im Arbeitsspeicher halten – es ist auf dem Gerät gesichert */
   current = v; show('rec'); hudUpdate();
   stageErr.hidden = true; filePanel.hidden = true; stageCtrl.hidden = true; $('#stageWrap').hidden = false; $('#fileStaged').hidden = true; staged = null; out.classList.remove('show'); $('#recTime').hidden = true; $('#countdown').hidden = true;
   try {
@@ -970,7 +976,7 @@ async function enterStage(v) {
   }
   renderTech();
 }
-function leaveStage() { if (recording) return; stopCamera(); releaseWake(); show('home'); }
+function leaveStage() { if (recording) return; stopCamera(); releaseWake(); show('home'); renderStash(); }
 $('#btnBack').addEventListener('click', leaveStage);
 $('#btnBack2').addEventListener('click', leaveStage);
 $('#btnFlip').addEventListener('click', async () => { if (recording) return; facing = facing === 'user' ? 'environment' : 'user'; try { await openCamera(); } catch (e) { facing = facing === 'user' ? 'environment' : 'user'; toast('Kamera konnte nicht gewechselt werden'); } hudUpdate(); });
@@ -1569,7 +1575,7 @@ $('#btnIg').addEventListener('click', async () => {
 
 /* ---------- Result ---------- */
 let result = null;
-function showResult(blob, enc, procSecs, logLines) {
+function showResult(blob, enc, procSecs, logLines, opts) {
   $('#resLog').textContent = (logLines || []).join('\n'); $('#resLogBox').hidden = !(logLines && logLines.length); $('#resLogBox').open = false;
   const isMp4 = (blob.type || '').includes('mp4');
   const ext = isMp4 ? 'mp4' : 'webm';
@@ -1596,6 +1602,93 @@ function showResult(blob, enc, procSecs, logLines) {
   $('#btnHl').hidden = current.n !== 2;
   renderWeb(); webStatus();
   show('result');
+  if (!(opts && opts.stashed)) stashResult(result, enc);
+}
+function dropResult() {
+  if (!result) return;
+  const rv = $('#resvid'); try { rv.pause(); } catch (e) { } rv.removeAttribute('src'); try { rv.load(); } catch (e) { }
+  if (result.url) URL.revokeObjectURL(result.url);
+  $('#lnkDownload').removeAttribute('href');
+  result = null;
+}
+
+/* ---------- Sicherung der Aufnahme auf dem Gerät (IndexedDB) ----------
+   Lädt iOS die Seite neu (zu wenig Arbeitsspeicher, App gewechselt), war die Aufnahme bisher weg. Jetzt liegt jedes fertige Video
+   bis zum nächsten Tag auf dem Gerät, und die Studio-Übersicht bietet es wieder an. Zugleich wird danach mit dem gesicherten Video
+   weitergearbeitet: es liegt als Datei auf dem Gerät statt im Arbeitsspeicher – das entlastet beim Hochladen. */
+const STASH_DB = 'meetstudio-rec', STASH_STORE = 'rec';
+function stashDb() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('IndexedDB fehlt'));
+    const r = indexedDB.open(STASH_DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STASH_STORE)) r.result.createObjectStore(STASH_STORE); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('Datenbank blockiert'));
+  });
+}
+async function stashTx(mode, fn) {
+  const db = await stashDb();
+  try {
+    return await new Promise((res, rej) => {
+      const tx = db.transaction(STASH_STORE, mode), req = fn(tx.objectStore(STASH_STORE)); let out;
+      if (req) req.onsuccess = () => { out = req.result; };
+      tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('Sicherung abgebrochen'));
+    });
+  } finally { db.close(); }
+}
+const stashGet = n => stashTx('readonly', st => st.get(n));
+async function stashList() {
+  const keys = await stashTx('readonly', st => st.getAllKeys()) || [], out = [];
+  for (const k of keys) {
+    const r = await stashGet(k);
+    if (r && r.day === todayKey() && r.blob && r.blob.size) out.push(r);
+    else await stashTx('readwrite', st => st.delete(k)); /* von gestern oder leer: weg damit */
+  }
+  return out.sort((a, b) => a.n - b.n);
+}
+async function stashResult(r, enc) {
+  const n = current.n;
+  try {
+    await stashTx('readwrite', st => st.put({ day: todayKey(), n, blob: r.blob, type: r.type, enc: enc || null, at: new Date().toISOString(), w: out.width, h: out.height }, n));
+    const back = await stashGet(n);
+    if (!back || !back.blob || back.blob.size !== r.blob.size) return;
+    r.stashed = true;
+    /* mit dem gesicherten Video weiterarbeiten; das Video im Arbeitsspeicher wird frei, sobald niemand mehr darauf zeigt */
+    const swap = () => {
+      if (result !== r) return;
+      const rv = $('#resvid'), old = r.url, t = rv.currentTime || 0;
+      r.blob = back.blob; r.file = new File([back.blob], r.name, { type: r.type }); r.url = URL.createObjectURL(back.blob);
+      rv.src = r.url; if (t) rv.addEventListener('loadedmetadata', () => { try { rv.currentTime = t; } catch (e) { } }, { once: true });
+      if ($('#lnkDownload').hasAttribute('href')) $('#lnkDownload').href = r.url;
+      URL.revokeObjectURL(old);
+    };
+    const rv = $('#resvid');
+    if (result !== r) return;
+    if (rv.paused) swap(); else rv.addEventListener('pause', swap, { once: true });
+  } catch (e) { console.warn('Aufnahme liess sich auf dem Gerät nicht sichern:', e); }
+}
+async function renderStash() {
+  const box = $('#stashHome'), list = $('#stashList'); if (!box) return;
+  let items = []; try { items = await stashList(); } catch (e) { }
+  list.innerHTML = ''; box.hidden = !items.length;
+  for (const it of items) {
+    const v = VIDEOS[it.n]; if (!v) continue;
+    const row = document.createElement('div'); row.className = 'webrow';
+    const t = document.createElement('div'), st = document.createElement('strong'), sm = document.createElement('small');
+    st.textContent = 'Video ' + it.n + ' · ' + (it.n === 1 ? 'Start' : 'MEETmoment');
+    sm.textContent = 'aufgenommen ' + webTime(it.at) + ' · ' + (it.blob.size / 1048576).toFixed(0) + ' MB' + (webItem(it.n) ? ' · schon auf meet-bty.com' : ' · noch nicht hochgeladen');
+    t.appendChild(st); t.appendChild(sm);
+    const acts = document.createElement('div'); acts.className = 'webacts';
+    const b = document.createElement('button'); b.className = 'btn ghost' + (webItem(it.n) ? '' : ' lime'); b.textContent = 'Öffnen';
+    b.addEventListener('click', async () => {
+      const r = await stashGet(it.n).catch(() => null);
+      if (!r || !r.blob) { toast('Die Aufnahme ist nicht mehr auf dem Gerät'); renderStash(); return; }
+      dropResult(); current = v;
+      if (r.w && r.h) { out.width = r.w; out.height = r.h; }
+      showResult(r.blob, r.enc || { kind: 'wc', audio: 'aac' }, null, [], { stashed: true });
+      if (result) result.stashed = true;
+    });
+    acts.appendChild(b); row.appendChild(t); row.appendChild(acts); list.appendChild(row);
+  }
 }
 
 /* ---------- meet-bty.com: Video auf die Startseite stellen (Function video, Datei direkt zu Cloudflare R2) ----------
@@ -1661,7 +1754,7 @@ function renderWeb() {
 async function webStatus() {
   if (!webPin()) { renderWeb(); return; }
   try { const j = await webCall('status'); web.day = todayKey(); web.items = j.items || []; } catch (e) { }
-  renderWeb();
+  renderWeb(); renderStash();
 }
 /* Ein Stück (oder eine kleine Datei) per PUT hochladen. Die Daten gehen als Bytes aus dem Speicher (ArrayBuffer), nicht als
    Blob: Safari schickt grosse Blobs manchmal als leeren Körper (WebKit-Fehler 319985). Fehler nennen Status und Antwort. */
@@ -1808,41 +1901,114 @@ function webPosterCheck(it) {
 }
 /* Fassung für meet-bty.com ohne Titelkarte und Übergang – die Bibelstelle steht auf der Startseite schon; die Karte bleibt nur im WhatsApp-Video.
    Nichts wird neu kodiert: ab dem Schlüsselbild, das die Aufnahme nach dem Übergang setzt (WCSession.cutUs), werden Bild- und Tonpakete
-   neu verpackt. Gibt null zurück, wenn dort kein Schlüsselbild liegt (z. B. MediaRecorder-Ersatzweg) – dann geht das Video mit Karte hoch. */
+   übernommen. Gibt null zurück, wenn dort kein Schlüsselbild liegt (z. B. MediaRecorder-Ersatzweg) – dann geht das Video mit Karte hoch.
+   Speicher: Früher wurde das ganze Video dafür mehrfach im Arbeitsspeicher kopiert (Muxer + wachsender Puffer + Blob). Beim langen
+   Video 2 hat iOS darum beim Hochladen die Seite neu geladen – die Aufnahme war weg (20.11. und 23.11.2026). Jetzt wird nur das kleine
+   Inhaltsverzeichnis (moov) neu geschrieben; die Bild- und Tonpakete bleiben ein Ausschnitt der Originaldatei (Blob.slice, keine Kopie). */
+function mp4Writer() {
+  const parts = []; let len = 0;
+  const w = {
+    u8(v) { parts.push(Uint8Array.of(v & 255)); len += 1; return w; },
+    u16(v) { parts.push(Uint8Array.of((v >>> 8) & 255, v & 255)); len += 2; return w; },
+    u24(v) { parts.push(Uint8Array.of((v >>> 16) & 255, (v >>> 8) & 255, v & 255)); len += 3; return w; },
+    u32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0); parts.push(b); len += 4; return w; },
+    i32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v | 0); parts.push(b); len += 4; return w; },
+    u64(v) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v)); parts.push(b); len += 8; return w; },
+    str(t) { for (let i = 0; i < t.length; i++) w.u8(t.charCodeAt(i)); return w; },
+    bytes(b) { const c = b instanceof Uint8Array ? b : new Uint8Array(b); parts.push(c); len += c.length; return w; },
+    zero(n) { parts.push(new Uint8Array(n)); len += n; return w; },
+    get length() { return len; },
+    done() { const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; }
+  };
+  return w;
+}
+function mp4Box(type, fill, fullVer, fullFlags) {
+  const w = mp4Writer(); if (fullVer != null) { w.u8(fullVer).u24(fullFlags || 0); } if (fill) fill(w);
+  const body = w.done(), out = mp4Writer(); out.u32(body.length + 8).str(type).bytes(body); return out.done();
+}
+const MP4_MATRIX = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+function mp4Track(tr, id, movieDur, offsets, co64) {
+  const s = tr.samples, isV = tr.kind === 'vide';
+  const mdDur = s.reduce((a, x) => a + x.duration, 0);
+  const stts = []; for (const x of s) { const l = stts[stts.length - 1]; if (l && l[1] === x.duration) l[0]++; else stts.push([1, x.duration]); }
+  const ctts = []; let anyCto = false, negCto = false;
+  for (const x of s) { const c = x.cto; if (c) anyCto = true; if (c < 0) negCto = true; const l = ctts[ctts.length - 1]; if (l && l[1] === c) l[0]++; else ctts.push([1, c]); }
+  const entry = isV
+    ? mp4Box('avc1', w => { w.zero(6).u16(1).zero(16).u16(tr.width).u16(tr.height).u32(0x480000).u32(0x480000).u32(0).u16(1).zero(32).u16(0x18).u16(0xffff).bytes(mp4Box('avcC', x => x.bytes(tr.description))); })
+    : mp4Box('mp4a', w => {
+      const asc = tr.description, desc = (tag, body) => { const b = mp4Writer(); b.u8(tag).u8(body.length).bytes(body); return b.done(); };
+      const dsi = desc(5, asc), dcd = desc(4, (() => { const b = mp4Writer(); b.u8(0x40).u8(0x15).u24(0).u32(128000).u32(128000).bytes(dsi); return b.done(); })());
+      const es = desc(3, (() => { const b = mp4Writer(); b.u16(id).u8(0).bytes(dcd).bytes(desc(6, Uint8Array.of(2))); return b.done(); })());
+      w.zero(6).u16(1).zero(8).u16(tr.channels).u16(16).u16(0).u16(0).u32((tr.sampleRate & 0xffff) * 65536).bytes(mp4Box('esds', x => x.bytes(es), 0));
+    });
+  const stbl = mp4Box('stbl', w => {
+    w.bytes(mp4Box('stsd', x => x.u32(1).bytes(entry), 0));
+    w.bytes(mp4Box('stts', x => { x.u32(stts.length); for (const [n, d] of stts) x.u32(n).u32(d); }, 0));
+    if (anyCto) w.bytes(mp4Box('ctts', x => { x.u32(ctts.length); for (const [n, c] of ctts) x.u32(n).i32(c); }, negCto ? 1 : 0));
+    if (isV) { const sync = []; s.forEach((x, i) => { if (x.is_sync) sync.push(i + 1); }); if (sync.length < s.length) w.bytes(mp4Box('stss', x => { x.u32(sync.length); for (const k of sync) x.u32(k); }, 0)); }
+    w.bytes(mp4Box('stsc', x => x.u32(1).u32(1).u32(1).u32(1), 0));
+    w.bytes(mp4Box('stsz', x => { x.u32(0).u32(s.length); for (const y of s) x.u32(y.size); }, 0));
+    w.bytes(co64 ? mp4Box('co64', x => { x.u32(offsets.length); for (const o of offsets) x.u64(o); }, 0) : mp4Box('stco', x => { x.u32(offsets.length); for (const o of offsets) x.u32(o); }, 0));
+  });
+  const minf = mp4Box('minf', w => {
+    w.bytes(isV ? mp4Box('vmhd', x => x.zero(8), 0, 1) : mp4Box('smhd', x => x.zero(4), 0));
+    w.bytes(mp4Box('dinf', x => x.bytes(mp4Box('dref', y => y.u32(1).bytes(mp4Box('url ', null, 0, 1)), 0))));
+    w.bytes(stbl);
+  });
+  const mdia = mp4Box('mdia', w => {
+    w.bytes(mp4Box('mdhd', x => x.u32(0).u32(0).u32(tr.timescale).u32(mdDur).u16(0x55c4).u16(0), 0));
+    w.bytes(mp4Box('hdlr', x => x.u32(0).str(isV ? 'vide' : 'soun').zero(12).str(isV ? 'VideoHandler' : 'SoundHandler').u8(0), 0));
+    w.bytes(minf);
+  });
+  return mp4Box('trak', w => {
+    w.bytes(mp4Box('tkhd', x => { x.u32(0).u32(0).u32(id).u32(0).u32(movieDur(mdDur, tr.timescale)).zero(8).u16(0).u16(0).u16(isV ? 0 : 0x100).u16(0); for (const m of MP4_MATRIX) x.u32(m); x.u32(isV ? tr.width * 65536 : 0).u32(isV ? tr.height * 65536 : 0); }, 0, 3));
+    w.bytes(mdia);
+  });
+}
+/* Schreibt ein MP4 mit moov vorne; die Pakete bleiben in `src` (ein Blob) und werden nur als Ausschnitt angehängt */
+function mp4FromSlices(src, tracks) {
+  let lo = Infinity, hi = 0;
+  for (const tr of tracks) for (const x of tr.samples) { if (x.offset < lo) lo = x.offset; if (x.offset + x.size > hi) hi = x.offset + x.size; }
+  const span = hi - lo, big = span + 8 > 0xffffffff;
+  const ftyp = mp4Box('ftyp', w => w.str('isom').u32(0x200).str('isom').str('iso2').str('avc1').str('mp41'));
+  const movieDur = (d, ts) => Math.round(d / ts * 1000);
+  const build = (dataStart, co64) => {
+    const traks = tracks.map((tr, i) => mp4Track(tr, i + 1, movieDur, tr.samples.map(x => x.offset - lo + dataStart), co64));
+    const dur = Math.max(...tracks.map(tr => movieDur(tr.samples.reduce((a, x) => a + x.duration, 0), tr.timescale)));
+    return mp4Box('moov', w => {
+      w.bytes(mp4Box('mvhd', x => { x.u32(0).u32(0).u32(1000).u32(dur).u32(0x10000).u16(0x100).zero(10); for (const m of MP4_MATRIX) x.u32(m); x.zero(24).u32(tracks.length + 1); }, 0));
+      for (const t of traks) w.bytes(t);
+    });
+  };
+  const mdatHdr = big ? 16 : 8;
+  let moov = build(0, false), co64 = false;
+  let dataStart = ftyp.length + moov.length + mdatHdr;
+  if (dataStart + span > 0xffffffff) { co64 = true; moov = build(0, true); dataStart = ftyp.length + moov.length + mdatHdr; }
+  moov = build(dataStart, co64); /* gleiche Länge wie oben: nur die Offset-Werte ändern sich */
+  const hdr = mp4Writer(); if (big) hdr.u32(1).str('mdat').u64(span + 16); else hdr.u32(span + 8).str('mdat');
+  return new Blob([ftyp, moov, hdr.done(), src.slice(lo, hi)], { type: 'video/mp4' });
+}
 async function cardlessBlob(blob) {
   const cut = cutUs() / 1e6;
   const an = await analyzeFile(blob, { aborted: false }, () => { });
   const v = an.video, a = an.audio && !an.audio.silent ? an.audio : null;
-  if (!v || !/^avc1/.test(v.codec || '') || an.audio === null) return null;
+  if (!v || !/^avc1/.test(v.codec || '') || !v.description || an.audio === null) return null;
   const vs = v.samples, vts = v.timescale, v0 = vs[0].cts;
+  if (vs.some(x => x.offset == null) || (a && a.samples.some(x => x.offset == null))) return null; /* fragmentiert: keine Lage in der Datei */
   const k = vs.findIndex(x => x.is_sync && (x.cts - v0) / vts >= cut - 0.02);
   if (k < 0 || (vs[k].cts - v0) / vts > cut + 0.25 || k >= vs.length - 1) return null;
   const t0 = (vs[k].cts - v0) / vts;
-  const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
-  const mcfg = { target: new ArrayBufferTarget(), video: { codec: 'avc', width: v.width, height: v.height }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' };
-  if (a) mcfg.audio = { codec: 'aac', sampleRate: a.sampleRate, numberOfChannels: a.channels };
-  const mx = new Muxer(mcfg);
-  let vmeta = { decoderConfig: { codec: v.codec, codedWidth: v.width, codedHeight: v.height, description: v.description } };
-  const ameta = a ? { decoderConfig: { codec: 'mp4a.40.2', sampleRate: a.sampleRate, numberOfChannels: a.channels, description: a.description } } : null;
-  /* zusammenhängende Pakete in Blöcken bis 2 MB lesen (wie hlMux) */
-  const copy = async (ss, add) => {
-    let i = 0;
-    while (i < ss.length) {
-      let j = i, start = ss[i].offset, end = start + ss[i].size;
-      while (j + 1 < ss.length && ss[j + 1].offset === end && end - start < 2 * 1048576) { j++; end += ss[j].size; }
-      const buf = new Uint8Array(await blob.slice(start, end).arrayBuffer()); let p = 0;
-      for (let q = i; q <= j; q++) { add(buf.slice(p, p + ss[q].size), ss[q]); p += ss[q].size; }
-      i = j + 1;
-    }
-  };
-  await copy(vs.slice(k), (d, x) => { mx.addVideoChunkRaw(d, x.is_sync ? 'key' : 'delta', ((x.cts - v0) / vts - t0) * 1e6, x.duration / vts * 1e6, vmeta); vmeta = undefined; });
+  const keepV = vs.slice(k), d0 = keepV[0].dts;
+  const tracks = [{ kind: 'vide', timescale: vts, width: v.width, height: v.height, description: v.description,
+    samples: keepV.map(x => ({ offset: x.offset, size: x.size, duration: x.duration, cto: x.cts - x.dts - (keepV[0].cts - d0), is_sync: x.is_sync })) }];
   if (a) {
     const ats = a.timescale, a0 = a.samples.length ? a.samples[0].cts : 0;
-    await copy(a.samples.filter(x => (x.cts - a0) / ats >= t0 - 0.001), (d, x) => mx.addAudioChunkRaw(d, 'key', ((x.cts - a0) / ats - t0) * 1e6, x.duration / ats * 1e6, ameta));
+    const keepA = a.samples.filter(x => (x.cts - a0) / ats >= t0 - 0.001);
+    if (keepA.length) tracks.push({ kind: 'soun', timescale: ats, channels: a.channels, sampleRate: a.sampleRate, description: a.description,
+      samples: keepA.map(x => ({ offset: x.offset, size: x.size, duration: x.duration, cto: 0, is_sync: true })) });
   }
-  mx.finalize();
   const last = vs[vs.length - 1];
-  return { blob: new Blob([mx.target.buffer], { type: 'video/mp4' }), duration: (last.cts - v0 + last.duration) / vts - t0 };
+  return { blob: mp4FromSlices(blob, tracks), duration: (last.cts - v0 + last.duration) / vts - t0 };
 }
 $('#btnWeb').addEventListener('click', async () => {
   if (!result || web.busy) return;
@@ -1908,7 +2074,8 @@ $('#btnSave').addEventListener('click', async () => {
   catch (e) { if (e && e.code === 'declined') return; toast('Speichern nicht möglich: ' + (e && e.message ? e.message : e)); }
 });
 $('#btnAgain').addEventListener('click', () => enterStage(current));
-$('#btnHome').addEventListener('click', () => { show('home'); drawThumbs(); });
+$('#btnHome').addEventListener('click', () => { show('home'); drawThumbs(); renderStash(); });
+renderStash();
 
 /* ---------- MEETmoment-Highlight: ein Satz aus dem Video als Bild (Post 4:5 oder Story 9:16) ----------
    Ablauf: Tonspur aus dem fertigen MP4 lösen (AAC 1:1, in Stücke von ~50 s) → Netlify-Funktion /highlight
