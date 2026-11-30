@@ -22,9 +22,13 @@
 <link rel="preload" href="assets/fonts/SpaceGrotesk.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/fonts/Geist.ttf" as="font" type="font/ttf" crossorigin>
 <script>(function(){try{if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("intro")}}catch(e){}})()</script>
+<!-- Dezember: Weihnachtslook schon vor dem ersten Bild (advent.js prüft danach genau gegen config.js „advent“) -->
+<script>(function(){try{var d=new Date(),m=/[?&]vorschau=(\d{4})-(\d{2})-(\d{2})/.exec(location.search);if(m)d=new Date(+m[1],+m[2]-1,+m[3],12);if(d.getMonth()===11)document.documentElement.classList.add("xmas")}catch(e){}})()</script>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="advent.css">
 <script src="config.js" defer></script>
 <script src="app.js" defer></script>
+<script src="advent.js" defer></script>
 <script src="motion.js" defer></script>
 <script src="homescreen.js" defer></script>
 </head>
@@ -38,6 +42,12 @@
     <path class="m-E2" fill="#FFFFFF" d="M1506.02 946V246H1956.02V366H1638.02V533H1928.02V653H1638.02V826H1962.02V946Z"/>
     <path class="m-T" fill="#FFFFFF" d="M2217.02 946V366H2013.02V246H2553.02V366H2349.02V946Z"/>
     <rect class="m-bar cursor" x="2605.02" y="819" width="600" height="127" fill="#D4F65A"/>
+    <g class="m-bar m-tree" aria-hidden="true"><g class="tree-hop">
+      <rect x="2805" y="840" width="110" height="106" fill="#FFFFFF"/>
+      <path fill="#D4F65A" d="M2860 318L2990 500H2928L3056 676H2990L3122 852H2598L2730 676H2664L2792 500H2730Z"/>
+      <circle cx="2805" cy="770" r="30" fill="#FF5FA8"/><circle cx="2930" cy="622" r="28" fill="#FF8A3D"/><circle cx="2972" cy="790" r="30" fill="#FFFFFF"/><circle cx="2838" cy="480" r="24" fill="#FFFFFF"/>
+      <path fill="#FFD15C" d="M2860 196L2884.7 262 2955.1 265.1 2900 309 2918.8 376.9 2860 338 2801.2 376.9 2820 309 2764.9 265.1 2835.3 262Z"/>
+    </g></g>
   </g>
 </svg>
 </div>
@@ -56,6 +66,12 @@
     <path class="m-E2" fill="#FFFFFF" d="M1506.02 946V246H1956.02V366H1638.02V533H1928.02V653H1638.02V826H1962.02V946Z"/>
     <path class="m-T" fill="#FFFFFF" d="M2217.02 946V366H2013.02V246H2553.02V366H2349.02V946Z"/>
     <rect class="m-bar cursor" x="2605.02" y="819" width="600" height="127" fill="#D4F65A"/>
+    <g class="m-bar m-tree" aria-hidden="true"><g class="tree-hop">
+      <rect x="2805" y="840" width="110" height="106" fill="#FFFFFF"/>
+      <path fill="#D4F65A" d="M2860 318L2990 500H2928L3056 676H2990L3122 852H2598L2730 676H2664L2792 500H2730Z"/>
+      <circle cx="2805" cy="770" r="30" fill="#FF5FA8"/><circle cx="2930" cy="622" r="28" fill="#FF8A3D"/><circle cx="2972" cy="790" r="30" fill="#FFFFFF"/><circle cx="2838" cy="480" r="24" fill="#FFFFFF"/>
+      <path fill="#FFD15C" d="M2860 196L2884.7 262 2955.1 265.1 2900 309 2918.8 376.9 2860 338 2801.2 376.9 2820 309 2764.9 265.1 2835.3 262Z"/>
+    </g></g>
   </g>
 </svg>
       </span>
@@ -71,11 +87,17 @@
   <!-- .home-main ist mindestens einen Bildschirm hoch: so liegt der Fuss direkt unter der WALL, aber nie im ersten Bild -->
   <div class="home-main">
   <div class="day">
-    <span class="label"><span id="dayWord">Heute</span> · <span id="dateLabel">heute</span></span>
+    <span class="day-top">
+      <span class="label"><span id="dayWord">Heute</span> · <span id="dateLabel">heute</span></span>
+      <!-- Advent: zurück zum Kalender (advent.js blendet den Knopf ein) -->
+      <button type="button" class="door-chip" id="adventChip" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.5 6.2 6.7.5-5.1 4.3 1.6 6.5L12 16.5 6.3 20l1.6-6.5-5.1-4.3 6.7-.5z"/></svg><span id="adventChipText">Türchen</span></button>
+    </span>
     <span class="passage" id="passage">1. Johannes 1,5–2,2</span>
   </div>
   <h1 id="homeTitle">Mit Gott Leben leben.</h1>
   <div class="grow"></div>
+  <!-- Bibeltext des Tages: Zeile „Bibeltext lesen“ – öffnet die Stelle auf bibleserver.com -->
+  <div class="bibel-slot" id="homeBibel" hidden></div>
   <!-- MEET DAILY: die beiden Videos von heute Morgen (05:45 Start, 06:15 MEETmoment), aus dem Studio direkt hochgeladen -->
   <section class="daily" id="homeDaily" hidden aria-label="Heute Morgen bei MEET DAILY">
     <div class="daily-grid" id="dailyGrid"></div>
@@ -212,8 +234,23 @@
   <button type="button" class="btn btn--text" id="mineHome">Zurück zu heute</button>
 </section>
 
+<!-- 6 · Adventskalender AdMEET (1.–24. Dezember): 24 Türchen, das von heute leuchtet. advent.js baut die Türchen
+     und zeigt den Kalender beim Öffnen der App, bis das Türchen von heute offen ist. -->
+<section class="screen screen--advent" id="screen-advent" hidden aria-labelledby="adventTitle">
+  <div class="advent-head">
+    <div class="kicker kicker--gold" id="adventKicker">Adventskalender</div>
+    <h1 id="adventTitle" class="advent-title">AdMEET</h1>
+    <p class="hint" id="adventHint" aria-live="polite">Die Weihnachtsgeschichte in 24 Türchen.</p>
+  </div>
+  <div class="doors" id="doors"></div>
+  <button type="button" class="btn btn--text" id="adventSkip">Direkt zur Startseite</button>
+</section>
+
 </div>
 </main>
+
+<!-- Adventskalender: das Standbild hinter der Tür, das beim Öffnen zum Video wird -->
+<div class="door-zoom" id="doorZoom" aria-hidden="true"></div>
 
 <aside class="a2hs" id="a2hs" aria-labelledby="a2hsTitle" hidden>
   <img src="assets/apple-touch-icon.png" alt="" class="a2hs-icon" width="52" height="52">

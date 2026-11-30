@@ -41,6 +41,18 @@ window.MEET_CONFIG = {
   // Ohne Deploy geht dasselbe mit ?vorschau=2026-10-26 hinter der Adresse. Zum Abschalten: preview: null.
   preview: { day: "2026-10-26", until: "2026-10-26T04:00:00+01:00" },
 
+  // Advent 2026 – Weihnachtslook und Adventskalender „AdMEET“ (advent.js, advent.css).
+  // from–until: die 24 Türchen (Türchen 1 = „from“); in dieser Zeit erscheint beim Öffnen der App der Kalender,
+  // bis das Türchen von heute geöffnet ist. lookUntil: so lange bleibt der Weihnachtslook (Baum im Logo, Schnee, Lichterkette).
+  // Thema und Bibelstelle hinter den Türchen kommen aus dem Jahresplan (Spalten „Thema“ und „Bibelstelle“).
+  // Vorschau ohne Deploy: ?vorschau=2026-12-01 hinter der Adresse. Zum Abschalten: advent: null.
+  advent: { from: "2026-12-01", until: "2026-12-24", lookUntil: "2026-12-31", title: "AdMEET" },
+
+  // Bibeltext des Tages: Zeile „Bibeltext lesen“ auf der Startseite (zwischen Claim und Videos), ab „from“ an jedem
+  // MEET-DAILY-Tag. Sie öffnet die Stelle auf bibleserver.com; „kuerzel“ = Übersetzung dort (NLB = Neues Leben), „name“ = Anzeige.
+  // Zum Abschalten: bibel: null.
+  bibel: { from: "2026-12-01", kuerzel: "NLB", name: "Neues Leben" },
+
   // Push-Benachrichtigung („Sag mir Bescheid, wenn die Antwort da ist“): öffentlicher VAPID-Schlüssel.
   // Der private Schlüssel liegt NUR auf Netlify (Umgebungsvariable VAPID_PRIVATE_KEY, dazu VAPID_SUBJECT = mailto:…).
   pushKey: "BMFvrYJWGGKhSuFYq4USrEY9Tw4ZLJQhvNOssjrgCkATdZh4P-JnenHfSAsGv769FwDbw9EF7KIKDa1N24CKtQc"

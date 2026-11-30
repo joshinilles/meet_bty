@@ -222,6 +222,8 @@ h2{
    im selben Kasten wie der Tagesblock (18px Rundung, Feldfarbe); der Play-Knopf ist durchsichtig, das Gesicht bleibt sichtbar ---- */
 .daily{display:flex;flex-direction:column;gap:10px;margin-bottom:6px}
 .daily-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+/* nur ein Video (Wochenende/Special): eine Kachel, mittig */
+.daily-grid--one{grid-template-columns:minmax(0,58%);justify-content:center}
 /* Kachel als Block, nicht als Flex-Button: ältere Safari (iOS 15/16) legen Kinder eines <button> nicht als Flex-Elemente
    aus und rechnen aspect-ratio mit flex:1 auf 0 – dann fiel das Standbild auf 0×0 zusammen (iPhone 13 mini, 28.10.2026) */
 .clip{
@@ -783,3 +785,12 @@ html.links-in .links>*:nth-child(6){animation-delay:.38s}
 .mv-play svg{width:16px;height:16px;margin-left:2px}
 .mv-dur{position:absolute;right:7px;bottom:7px;font-family:var(--mono);font-size:10px;letter-spacing:.04em;padding:2px 6px;border-radius:999px;background:rgba(47,16,65,.75);color:#fff}
 .moment--video .moment-meta{color:#fff}
+
+/* ---- Tageskarte: oben links „Heute · Datum“, rechts Platz für einen kleinen Knopf (Advent: Türchen) ---- */
+.day-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+
+/* ---- Bibeltext des Tages: Zeile „Bibeltext lesen“ zwischen Claim und Videos – öffnet die Stelle auf bibleserver.com ---- */
+.bibel-slot{display:flex;flex-direction:column}
+a.row.bibel-link{text-decoration:none}
+a.row.bibel-link .row-icon{color:var(--lime)}
+a.row.bibel-link .row-handle{white-space:normal}

@@ -12,6 +12,7 @@
 //        Beim ERSTEN Eintrag eines Videos am Tag bekommen die angemeldeten Jugendlichen eine Push (lib/push.mjs notifyDaily);
 //        „Nochmal hochladen (ersetzt)“ löst keine zweite aus.
 //   POST ?op=remove,  Body {day, n}                   (PIN) → { ok, items }  Video von der Startseite nehmen (und löschen; fliegt auch aus dem Archiv)
+//   GET  ?op=days&from=YYYY-MM-DD&to=YYYY-MM-DD             → { days: { <day>: [items] } }  mehrere Tage auf einmal, höchstens 31 (Adventskalender, 60 s Cache)
 //   GET  ?op=archive                                        → { seasons: [{id, title, from, to, items: [{day, name, passage, url, poster, duration}]}] }
 //        Die MEETmoments (Video 2) aller Tage, nach Staffel (Bibelbuch) gebündelt, neueste zuerst – angepinnt auf der MEET WALL (60 s Cache)
 //   POST ?op=archive-rebuild, Body {day}              (PIN) → { ok, seasons, items }  Archiv aus allen Tagesverzeichnissen neu aufbauen
@@ -59,6 +60,18 @@ export default async (req) => {
         const seasons = a.seasons.map((se) => ({ id: se.id, title: se.title, from: se.from || '', to: se.to || '', items: withUrls(se.items).map(archiveView) }));
         return json({ seasons, updated: a.updated || '' }, 200, { 'Cache-Control': 'public, max-age=60' });
       } catch (e) { return json({ error: 'Archiv gerade nicht erreichbar: ' + msg(e) }, 502); }
+    }
+    // Mehrere Tage auf einmal (Adventskalender: Standbild und Video hinter jedem Türchen) – höchstens 31 Tage, nur Tage mit Videos
+    if (url.searchParams.get('op') === 'days') {
+      const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
+      if (!isDay(from) || !isDay(to) || to < from) return json({ error: 'from und to fehlen (YYYY-MM-DD)' }, 400);
+      try {
+        const list = [];
+        for (let d = new Date(from + 'T12:00:00Z'); list.length < 31; d.setUTCDate(d.getUTCDate() + 1)) { const k = d.toISOString().slice(0, 10); if (k > to) break; list.push(k); }
+        const days = {};
+        (await Promise.all(list.map((k) => readDay(k)))).forEach((d) => { if (d.items.length) days[d.day] = withUrls(d.items).map(publicView); });
+        return json({ from, to, days }, 200, { 'Cache-Control': 'public, max-age=60' });
+      } catch (e) { return json({ error: 'Videos gerade nicht erreichbar: ' + msg(e) }, 502); }
     }
     const day = url.searchParams.get('day') || '';
     if (!isDay(day)) return json({ error: 'day fehlt (YYYY-MM-DD)' }, 400);

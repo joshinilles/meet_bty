@@ -20,6 +20,7 @@ Gestaltung nach dem Claude-Design-Entwurf „MEET Impuls“ und dem MEET-Brand-K
 | `app.js` | Screen-Wechsel, MEET-Moment oder Frage, Versand |
 | `motion.js` | Logo-Intro, Sticky-Kopf mit Morph M_ ↔ MEET_, Leerstellen-Logik |
 | `homescreen.js` | Hinweis „Leg MEET auf deinen Home-Bildschirm“ – nur auf dem Handy, nicht in der hinzugefügten App; Wegklicken merkt sich das Gerät (`localStorage`, Schlüssel `meet:homescreen-hint`) |
+| `advent.js`, `advent.css` | **Advent:** Weihnachtslook (Baum im Logo, Schnee, Lichterkette) und Adventskalender „AdMEET“ mit 24 Türchen – nur im Zeitraum aus `config.js` (`advent`) |
 | `config.js` | **Hier täglich die Bibelstelle ändern** (`passage`), stille Zeichen-Obergrenze, **Kanal-Links für `/links`** (`links`) |
 | `kalender/index.html` | **meet-bty.com/kalender** – interner Planungskalender für Niklas, Vincent und Joel (Studio-PIN): Tag/Woche/Monat/Jahr, Aufgaben, Beiträge-Board „Produktion“, Vorlagen, Abwesenheiten, Ablage-Links, Kommentare. Seite aus dem Claude-Artefakt „MEET_ Kalender“ |
 | `kalender/sync.js` | Verbindung der Kalender-Seite zum gemeinsamen Speicher (stellt `window.claude.use("db")` wie im Artefakt bereit, fragt alle 20 s nach Änderungen); Schleier für PIN und „Wer bist du?“ |
@@ -45,6 +46,22 @@ Gestaltung nach dem Claude-Design-Entwurf „MEET Impuls“ und dem MEET-Brand-K
 ## Bibelstelle des Tages ändern
 
 In `config.js` den Wert `passage` anpassen, committen, pushen. Netlify deployt automatisch.
+
+## Bibeltext des Tages (Link auf der Startseite)
+
+Ab dem Stichtag in `config.js` (`bibel.from`) steht an jedem MEET-DAILY-Tag zwischen Claim und Videos die Zeile „Bibeltext lesen“. Sie öffnet die Stelle des Tages auf bibleserver.com in der eingestellten Übersetzung (`bibel.kuerzel`, Standard NLB = Neues Leben). Der Text selbst steht nicht in der App (Urheberrecht; BibleServer lässt sich auch nicht einbetten).
+
+## Advent: Weihnachtslook und Adventskalender „AdMEET“
+
+`advent.js` + `advent.css`, Zeitraum in `config.js` unter `advent` (`from`–`until` = die 24 Türchen, `lookUntil` = so lange bleibt der Weihnachtslook). Davor und danach sieht die Seite aus wie immer.
+
+- **Weihnachtslook:** statt des blinkenden Lime-Balkens hüpft ein Weihnachtsbaum hinter MEET (auch im Signet M_), dazu leiser Schnee und eine Lichterkette am oberen Rand.
+- **Adventskalender:** jeden Tag ein Türchen, auch Samstag und Sonntag. Beim Öffnen der App steht der Kalender da, bis das Türchen von heute geöffnet ist; das von heute leuchtet. Tippen öffnet die Tür: dahinter liegt das Standbild des ersten Videos, es wird gross und das Video läuft sofort los. Verlässt man das Video (oder ist es zu Ende), steht man direkt auf der Startseite mit Bibeltext, erstem Video und MEETmoment – ohne Zwischenseite. Offene Türchen stehen einen Spalt auf und zeigen das Standbild. Frühere Türchen lassen sich jederzeit öffnen (ihr Video läuft, danach ist man zurück im Kalender), spätere bleiben zu. Über „Türchen n“ in der Tageskarte kommt man zurück zum Kalender. Welche Türchen offen sind, merkt sich nur das Gerät (`meet:advent:<from>`).
+- **Wochenende = Special:** ein Video (im Studio als Video 1 hochladen), kein Bibeltext, kein Platzhalter für den MEETmoment. Tageskarte, Kachel und Player zeigen „AdMEET Special“ – oder das Thema, wenn der Jahresplan für den Tag eine Zeile mit „Thema“ hat.
+- **Noch kein Video da** (z. B. vor 05:45 Uhr): das Türchen bleibt zu – beim Antippen ruckelt die Tür, die Zeile darüber sagt, dass es sich öffnet, sobald das Video da ist; der Kalender fragt jede Minute nach. Über „Direkt zur Startseite“ kommt man trotzdem weiter.
+- **Videos der Tage:** `video.mjs` `?op=days&from=…&to=…` liefert alle Tage auf einmal (Cache im Gerät: `meet:advent-v:<from>`).
+- **Vorschau:** `?vorschau=2026-12-08` hinter der Adresse zeigt alles wie an diesem Tag.
+- **Abschalten:** `advent: null` in `config.js`.
 
 ## Kanäle auf meet-bty.com/links
 

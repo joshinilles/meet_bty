@@ -38,7 +38,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var el = {
     topbar: $("topbar"), logoLink: $("logoLink"),
-    screens: { home: $("screen-home"), write: $("screen-write"), done: $("screen-done"), wall: $("screen-wall"), mine: $("screen-mine") },
+    screens: { home: $("screen-home"), write: $("screen-write"), done: $("screen-done"), wall: $("screen-wall"), mine: $("screen-mine"), advent: $("screen-advent") },
     dateLabel: $("dateLabel"), dayWord: $("dayWord"), passage: $("passage"), homeWeek: $("homeWeek"),
     goMoment: $("goMoment"), goQuestion: $("goQuestion"), back: $("back"),
     form: $("panel"), fArt: $("fArt"), fPassage: $("fPassage"), fDate: $("fDate"),
@@ -127,7 +127,9 @@
     cfg.passage = ref;
     if (!weekend) el.passage.textContent = ref;
     el.fPassage.value = ref; // die Wand liest cfg.passage beim Öffnen neu
+    renderBibel();
   }
+  function planReady() { try { window.dispatchEvent(new Event("meet:plan")); } catch (e) {} }
   function fetchCsv(u) {
     return fetch(u, { cache: "no-store", credentials: "omit" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
@@ -144,13 +146,41 @@
     }).then(function (csv) {
       try { localStorage.setItem(PLAN_CACHE, JSON.stringify({ csv: csv, at: Date.now() })); } catch (e) {}
       setPassage(planLookup(csv, day));
+      planReady();
     }).catch(function () { /* Rückfall: Bibelstelle aus config.js bleibt stehen */ });
   }
+  // ---- Bibeltext des Tages: zwischen Claim und Videos steht die Zeile „Bibeltext lesen“ – sie öffnet die Stelle des Tages
+  //      auf bibleserver.com in der Übersetzung aus config.js („bibel“). Der Text selbst steht nicht in der App. ----
+  var bibelEl = $("homeBibel");
+  function bibelLink(ref) {
+    var code = (cfg.bibel && cfg.bibel.kuerzel) || "NLB";
+    return "https://www.bibleserver.com/" + code + "/" + encodeURIComponent(String(ref || "").replace(/\s+/g, "").replace(/[\u2010-\u2015\u2212]/g, "-"));
+  }
+  function bibelNode(ref) {
+    if (!ref) return null;
+    var a = document.createElement("a"); a.className = "row bibel-link"; a.href = bibelLink(ref); a.target = "_blank"; a.rel = "noopener";
+    a.innerHTML = '<span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"/></svg></span><span class="row-text"><span class="row-name"></span><span class="row-handle"></span></span><svg class="row-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>';
+    a.querySelector(".row-name").textContent = "Bibeltext lesen";
+    a.querySelector(".row-handle").textContent = ref + " · " + ((cfg.bibel && cfg.bibel.name) || "Neues Leben");
+    return a;
+  }
+  // Startseite: ab dem Stichtag (config.js „bibel.from“) an jedem MEET-DAILY-Tag
+  function bibelOn() { var b = cfg.bibel; return !!(b && bibelEl && !weekend && (!b.from || showKey() >= b.from)); }
+  function renderBibel() {
+    if (!bibelEl) return;
+    var node = bibelOn() ? bibelNode(cfg.passage) : null;
+    bibelEl.textContent = "";
+    bibelEl.hidden = !node;
+    if (node) bibelEl.appendChild(node);
+  }
+  renderBibel();
+
   loadPlan();
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") loadPlan(); });
 
   // ---- Screens ----
-  function show(name, dir) {
+  // quiet = ohne Schiebe-Animation (der Adventskalender steht beim Öffnen der App sofort da)
+  function show(name, dir, quiet) {
     if (state.screen === name) return;
     var prev = state.screen;
     state.screen = name;
@@ -160,15 +190,15 @@
       s.hidden = k !== name;
     });
     var target = el.screens[name];
-    if (!reduce && prev) {
+    if (!reduce && prev && !quiet) {
       target.classList.add(dir === "back" ? "enter-back" : "enter-fwd");
       target.addEventListener("animationend", function h() {
         target.classList.remove("enter-fwd", "enter-back");
         target.removeEventListener("animationend", h);
       });
     }
-    // Kopf: unterwegs zeigt das Logo das Signet M_
-    el.topbar.classList.toggle("is-away", name !== "home");
+    // Kopf: unterwegs zeigt das Logo das Signet M_ (der Adventskalender ist wie die Startseite: volle Wortmarke)
+    el.topbar.classList.toggle("is-away", name !== "home" && name !== "advent");
     window.scrollTo({ top: 0, behavior: "auto" });
     window.dispatchEvent(new Event("meet:screen"));
   }
@@ -915,7 +945,9 @@
   var dEl = { box: $("homeDaily"), grid: $("dailyGrid"), player: $("player"), back: $("playerBack"), close: $("playerClose"), video: $("playerVideo"), title: $("playerTitle"), kicker: $("playerKicker"), react: $("playerReact"), pick: $("playerPick"), pickGrid: $("pickGrid"), pickInput: $("pickInput"), pickClose: $("pickClose") };
   function fmtDur(s) { s = Math.round(s || 0); if (!s) return ""; return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) + " Min"; }
   var PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>';
-  function stepTitle(v) { return v.n === 1 ? "Wir werden still" : "MEETmoment" + (v.name ? " mit " + v.name : ""); }
+  // An Special-Tagen (Advent: Samstag und Sonntag, siehe advent.js) heisst das eine Video des Tages wie das Special
+  function specialOf(day) { var f = window.MEET_APP && window.MEET_APP.special; return f ? f(day || todayKey()) || "" : ""; }
+  function stepTitle(v) { return v.n === 1 ? (specialOf(v.day) || "Wir werden still") : "MEETmoment" + (v.name ? " mit " + v.name : ""); }
   // Standbild einer Kachel: das Vorschaubild aus dem Studio – fehlt es, lädt es nicht oder ist es schwarz (iOS lieferte dem Studio
   // am 27.10.2026 leere Bilder), zeigt die Kachel stattdessen ein Bild aus dem Video selbst (Sekunde 1,5; lädt nur den Anfang).
   var badPoster = {};
@@ -976,10 +1008,12 @@
     dEl.grid.textContent = "";
     if (!items.length) return;
     var byN = {}; items.forEach(function (v) { byN[v.n] = v; });
+    var realWeekend = new Date().getDay() === 0 || new Date().getDay() === 6;
     [1, 2].forEach(function (n) {
       if (byN[n]) dEl.grid.appendChild(clipTile(byN[n], false));
-      else if (n === 2) dEl.grid.appendChild(clipTile({ n: 2 }, true)); // der MEETmoment folgt um 06:15 – der Platz dafür steht schon
+      else if (n === 2 && !realWeekend) dEl.grid.appendChild(clipTile({ n: 2 }, true)); // der MEETmoment folgt um 06:15 – der Platz dafür steht schon (am Wochenende gibt es nur ein Video)
     });
+    dEl.grid.classList.toggle("daily-grid--one", dEl.grid.children.length === 1);
   }
   function fetchDaily() {
     var day = todayKey();
@@ -989,6 +1023,7 @@
         daily = { day: day, items: ((j && j.items) || []).map(function (v) { v.day = day; return v; }), react: daily.day === day ? daily.react || {} : {} };
         saveDaily();
         renderDaily(); maybeDeepPlay();
+        try { window.dispatchEvent(new Event("meet:daily")); } catch (e) {}
       });
   }
   function playerOpen() { return !dEl.player.hidden; }
@@ -1000,11 +1035,21 @@
     dEl.title.textContent = stepTitle(v);
     playerItem = v; watch.last = -1; renderReact("");
     dEl.video.poster = (v.poster && !badPoster[v.poster]) ? v.poster : "";
-    dEl.video.src = v.url;
+    if (dEl.video.getAttribute("src") !== v.url) dEl.video.src = v.url; // von primePlayer schon geladen: nicht neu laden
     dEl.player.hidden = false;
     document.body.style.overflow = "hidden";
     try { history.pushState({ player: true }, ""); } catch (e) {}
     var p = dEl.video.play(); if (p && p.catch) p.catch(function () {});
+  }
+  // Im Tipp selbst aufrufen, wenn das Video erst nach einer Animation starten soll (Türchen): der Browser (iPhone) erlaubt
+  // Ton nur aus einer Berührung heraus – einmal kurz stumm anstossen gibt den Player frei, und das Video lädt schon vor.
+  function primePlayer(v) {
+    if (playerOpen() || !v || !v.url) return;
+    try {
+      dEl.video.preload = "auto"; dEl.video.muted = true; dEl.video.src = v.url;
+      var p = dEl.video.play(); if (p && p.catch) p.catch(function () {});
+      dEl.video.pause(); dEl.video.muted = false;
+    } catch (e) { dEl.video.muted = false; }
   }
   function closePlayer(fromHistory) {
     if (!playerOpen()) return;
@@ -1014,6 +1059,7 @@
     dEl.video.removeAttribute("src"); try { dEl.video.load(); } catch (e) {}
     dEl.player.hidden = true;
     document.body.style.overflow = "";
+    try { window.dispatchEvent(new Event("meet:player-close")); } catch (e) {}
   }
   dEl.close.addEventListener("click", function () { closePlayer(false); });
   dEl.back.addEventListener("click", function () { closePlayer(false); });
@@ -1225,6 +1271,16 @@
     document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshDaily(); });
     setInterval(function () { if (!document.hidden && state.screen === "home") refreshDaily(); }, 60000);
   }
+
+  // ---- Schnittstelle für advent.js (Weihnachtslook und Adventskalender, eigene Datei – nach der Saison leicht zu entfernen) ----
+  window.MEET_APP = {
+    cfg: cfg, now: now, weekend: weekend, showKey: showKey, todayKey: todayKey, reduce: reduce, MONTHS: MONTHS,
+    screen: function () { return state.screen; }, show: show, goHome: goHome,
+    parseCsv: parseCsv, planDayKey: planDayKey,
+    planCsv: function () { try { var c = JSON.parse(localStorage.getItem(PLAN_CACHE) || "null"); return (c && c.csv) || ""; } catch (e) { return ""; } },
+    daily: function () { return daily.day === todayKey() ? daily.items.filter(function (v) { return v && v.url; }) : []; },
+    openPlayer: openPlayer, primePlayer: primePlayer, closePlayer: closePlayer, playerOpen: playerOpen, renderDaily: renderDaily, dailyUrl: DAILY_URL, passageEl: el.passage, stillInto: stillInto, fmtDur: fmtDur, stepTitle: stepTitle, playWant: function () { return playWant; }
+  };
 
   setMode("moment");
   updateHomeWall();
