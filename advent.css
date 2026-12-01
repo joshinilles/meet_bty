@@ -60,105 +60,35 @@
 .door-chip:hover,.door-chip:focus-visible{background:rgba(255,217,138,.2);border-color:var(--gold)}
 .door-chip:active{transform:scale(.96)}
 
-/* ---- 6 · Adventskalender: 24 Türchen in vier Spalten, das von heute leuchtet ---- */
+/* ---- 6 · Adventskalender: die Neon-Karte mit Niklas und Vincent (advent.js zeichnet sie auf ein <canvas>) ---- */
 .screen--advent{gap:12px}
 .advent-head{display:flex;flex-direction:column;gap:6px;margin-top:2px}
 .advent-title{font-size:clamp(34px,10vw,42px)}
 .advent-head .hint{min-height:2.9em}
-.doors{
-  flex:1;
-  display:grid;
-  grid-template-columns:repeat(4,minmax(0,1fr));
-  grid-auto-rows:minmax(58px,1fr);
-  gap:9px;
-  min-height:0;
-  /* Türchen höchstens etwas höher als breit – auf hohen Bildschirmen bleibt unten Luft */
-  max-height:calc((min(100vw,430px) - 71px) / 4 * 1.32 * 6 + 45px);
+.advent-map{
+  position:relative;flex:1;
+  min-height:min(64vh,620px);min-height:min(64dvh,620px);
+  border-radius:18px;overflow:hidden;
+  background:#14071F;
+  box-shadow:0 0 0 1px rgba(212,246,90,.22),0 18px 40px -18px rgba(0,0,0,.7);
 }
-.door{
-  position:relative;min-height:0;padding:0;border:0;border-radius:12px;
-  background:transparent;color:#fff;font:inherit;cursor:pointer;
-  perspective:520px;-webkit-tap-highlight-color:transparent;
-}
-.door:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
-/* hinter der Tür: das Standbild des Videos – solange es noch kein Video gibt, warmes Licht */
-.door-in{
-  position:absolute;inset:0;border-radius:12px;overflow:hidden;
-  background:radial-gradient(circle at 50% 55%,#FFF1CC 0,#FFD27A 48%,#FF9A4A 100%);
-  opacity:0;transition:opacity .25s;
-}
-.door-still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 28%;display:block;pointer-events:none;background:#1b0926}
-.door.has-video .door-in{background:#1b0926;box-shadow:inset 0 0 0 1.2px rgba(255,217,138,.55)}
-.door.is-open .door-in,.door.is-opening .door-in{opacity:1}
-/* das Türblatt: hängt links, schwingt nach vorn auf */
-.door-leaf{
-  position:absolute;inset:0;border-radius:12px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
-  background:#3D1B55;border:1.2px solid rgba(255,255,255,.14);
-  transform-origin:left center;
-  -webkit-backface-visibility:hidden;backface-visibility:hidden;
-  transition:transform .85s cubic-bezier(.3,.8,.25,1),box-shadow .4s,border-color .3s,background .3s;
-}
-.door-leaf::after{content:"";position:absolute;right:7px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:rgba(255,255,255,.34)}
-.door:nth-child(4n+2) .door-leaf{background:#4A2466}
-.door:nth-child(7n+4) .door-leaf{background:#55207A}
-.door-num{font-family:var(--head);font-weight:700;font-size:clamp(20px,6.4vw,26px);letter-spacing:-.02em;line-height:1}
-.door-tag{font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;line-height:1;color:var(--lime)}
-.door:not(.is-locked):not(.is-open):hover .door-leaf{border-color:rgba(255,255,255,.4)}
-/* noch nicht dran: blass, gestrichelt */
-.door.is-locked{cursor:default}
-.door.is-locked .door-leaf{background:rgba(61,27,85,.45);border-style:dashed;border-color:rgba(255,255,255,.13)}
-.door.is-locked .door-leaf::after{opacity:.4}
-.door.is-locked .door-num{color:var(--muted);opacity:.7}
-/* zu: die Tür ruckelt im Rahmen, als würde man an der Klinke rütteln – geht aber nicht auf */
-.door.is-nope .door-leaf{animation:doorRattle .62s ease}
-@keyframes doorRattle{
-  0%,100%{transform:rotateY(0) translateX(0)}
-  12%{transform:rotateY(-11deg) translateX(0)}
-  24%{transform:rotateY(0) translateX(1.5px)}
-  38%{transform:rotateY(-8deg) translateX(0)}
-  52%{transform:rotateY(0) translateX(-1.5px)}
-  68%{transform:rotateY(-4deg) translateX(0)}
-  84%{transform:rotateY(0) translateX(1px)}
-}
-/* heute dran, aber das Video fehlt noch: Lime-Rand ohne Leuchten – das Leuchten beginnt, sobald die Tür aufgeht */
-.door.is-today.is-waiting .door-leaf{animation:none;border-style:dashed}
-.door.is-today.is-waiting.is-nope .door-leaf{animation:doorRattle .62s ease}
-.door.is-waiting .door-in{opacity:0}
-/* heute: Lime-Rand und ein ruhiges Leuchten */
-.door.is-today{z-index:1}
-.door.is-today .door-leaf{border-color:var(--lime);background:#4A2466;animation:doorGlow 2.4s ease-in-out infinite}
-.door.is-today .door-leaf::after{background:var(--lime)}
-.door.is-today .door-num{color:var(--lime)}
-@keyframes doorGlow{
-  0%,100%{box-shadow:0 0 0 0 rgba(212,246,90,0),0 0 12px rgba(212,246,90,.22)}
-  50%{box-shadow:0 0 0 3px rgba(212,246,90,.2),0 0 28px rgba(212,246,90,.6)}
-}
-/* schon geöffnet: die Tür steht einen Spalt offen */
-.door.is-open .door-leaf{transform:rotateY(-64deg);animation:none;box-shadow:8px 0 14px rgba(0,0,0,.35)}
-.door.is-open .door-tag{display:none}
-/* mit Standbild dahinter steht die Tür weiter auf */
-.door.is-open.has-video .door-leaf{transform:rotateY(-74deg)}
-/* im Moment des Öffnens: ganz auf */
-.door.is-opening{z-index:3}
-.door.is-opening .door-leaf{transform:rotateY(-118deg);animation:none}
+.advent-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer;-webkit-tap-highlight-color:transparent}
+/* Türchen als Knöpfe nur für Bildschirmleser und Tastatur */
+.advent-sr{position:absolute;inset:0;pointer-events:none}
+.door-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.door-sr:focus-visible{width:auto;height:auto;margin:0;clip:auto;left:12px;bottom:12px;padding:8px 12px;border-radius:999px;background:var(--lime);color:#180826;font:600 13px var(--head)}
 html.ready .screen--advent>*{animation:rise .6s var(--spring) both}
 html.ready .screen--advent>*:nth-child(1){animation-delay:.18s}
 html.ready .screen--advent>*:nth-child(2){animation-delay:.24s}
 html.ready .screen--advent>*:nth-child(3){animation-delay:1s}
-html.ready .screen--advent .door{animation:rise .5s var(--spring) both;animation-delay:calc(.34s + var(--i) * 24ms)}
 .screen--advent .btn--text{align-self:center}
 /* der Hinweis „Auf den Home-Bildschirm“ wartet, bis man auf der Startseite ist */
 html.advent-on .a2hs{display:none}
 
-/* ---- Tür auf: das Standbild hinter der Tür fliegt auf Bildschirmgrösse, dann übernimmt der Player ---- */
-.door-zoom{
-  position:fixed;z-index:58;pointer-events:none;overflow:hidden;border-radius:12px;
-  background:#1b0926;opacity:0;transform:none;
-}
-.door-zoom img{width:100%;height:100%;object-fit:cover;object-position:center 28%;display:block}
-.door-zoom.is-on{opacity:1;transform:var(--zt);border-radius:0;transition:transform .6s cubic-bezier(.6,0,.3,1),border-radius .6s,opacity .12s}
-.door-zoom.is-out{opacity:0;transform:var(--zt);border-radius:0;transition:opacity .45s ease .15s}
+/* ---- Tür auf: Licht aus dem Türchen füllt den Bildschirm, dann übernimmt der Player ---- */
+.advent-flash{position:fixed;inset:0;z-index:58;pointer-events:none;background:radial-gradient(circle at 50% 45%,#FFFFFF 0,#F0FFC8 55%,#D4F65A 140%);opacity:0;visibility:hidden}
+.advent-flash.is-on{visibility:visible;opacity:1;transition:opacity .5s ease-in}
+.advent-flash.is-out{visibility:visible;opacity:0;transition:opacity .55s ease .1s}
 
 @media (min-width:700px){
   .lights{height:18px}
