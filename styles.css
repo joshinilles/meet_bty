@@ -587,26 +587,23 @@ textarea:focus,input:focus{outline:none;border-color:var(--lime)}
 .moment--no::before{background:var(--sun)}
 .moment--no .moment-meta{color:var(--sunl)}
 .moment-reason{margin:8px 0 0;padding-top:8px;border-top:1px solid rgba(255,196,155,.25);font-size:13.5px;line-height:1.45;color:var(--soft)}
-/* ---- MEET WALL · Reaktionen und Kommentare zu einem Moment: Emojis direkt unter dem Text, die zwei Knöpfe (Emoji, Kommentar)
-   rechts neben der Uhrzeit, darunter Auswahl, Kommentare und Schreibfeld. Eigene Momente zeigen alles ohne Knöpfe. ---- */
+/* ---- MEET WALL · Reaktionen und Kommentare zu einem Moment: die Reaktionen als Blase rechts oben am Kasten (dieselbe wie auf der
+   Video-Kachel, .clip-react), die zwei Knöpfe (Emoji, Kommentar) rechts neben dem Text – bei den schmalen halben Karten neben der
+   Uhrzeit –, darunter Auswahl, Kommentare und Schreibfeld. Eigene Momente zeigen alles ohne Knöpfe. ---- */
 .moment--open{grid-column:1 / -1}
-.moment-foot{display:flex;align-items:center;gap:6px;margin-top:10px;min-height:32px}
+.moment-foot{display:flex;align-items:center;gap:6px;margin-top:10px}
 .moment-foot .moment-meta{margin-top:0;flex:1;min-width:0}
-.ms-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.ms-chips[hidden],.ms-acts[hidden],.ms-below[hidden]{display:none}
-.ms-chips + .moment-foot{margin-top:6px}
-.ms-chip{
-  display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:0 10px 0 8px;border-radius:999px;
-  border:1.2px solid transparent;background:rgba(255,255,255,.09);color:#fff;
-  font:inherit;font-family:var(--mono);font-size:11.5px;letter-spacing:.04em;line-height:1;
-  -webkit-tap-highlight-color:transparent;transition:transform .2s var(--spring),background .2s,border-color .2s;
-}
-button.ms-chip{cursor:pointer}
-button.ms-chip:active,.ms-btn:active{transform:scale(.92)}
-.ms-chip .e{font-size:15px;line-height:1}
-.ms-chip b{font-weight:600}
-.ms-chip.is-on{background:rgba(212,246,90,.14);border-color:var(--lime);color:var(--lime)}
-.ms-chip.pop .e{animation:reactPop .4s var(--spring)}
+.ms-acts[hidden],.ms-below[hidden]{display:none}
+/* breite Karte: Text links, die zwei Knöpfe als schmale Spalte rechts daneben, Uhrzeit unter dem Text */
+.moment--social:is(.moment--wide,.moment--open){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start}
+.moment--social:is(.moment--wide,.moment--open)>.moment-text{grid-column:1;grid-row:1}
+.moment--social:is(.moment--wide,.moment--open)>.moment-foot{display:contents}
+.moment--social:is(.moment--wide,.moment--open) .moment-meta{grid-column:1;grid-row:2;margin-top:10px}
+.moment--social:is(.moment--wide,.moment--open) .ms-acts{grid-column:2;grid-row:1 / span 2;flex-direction:column;align-items:stretch}
+.moment--social:is(.moment--wide,.moment--open)>.ms-below{grid-column:1 / -1;grid-row:3}
+.ms-pill.is-mine{border-color:var(--lime)}
+.ms-pill.is-pop{animation:bubbleOpen .32s var(--spring) both}
+.ms-btn:active{transform:scale(.92)}
 .ms-acts{display:flex;gap:6px;flex:none}
 .ms-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:34px;min-height:32px;padding:0 7px;border-radius:999px;

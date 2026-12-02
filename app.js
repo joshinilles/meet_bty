@@ -858,19 +858,20 @@
     extra.sort(function (a, b) { return a.ts > b.ts ? 1 : -1; });
     return live.map(function (k) { return { id: k.id, text: k.text, ts: k.ts, mine: mineIds.indexOf(k.id) >= 0, state: "frei" }; }).concat(extra);
   }
-  // Baut Reaktionen, Knöpfe und Kommentare an eine Karte: Emojis direkt unter dem Text, die zwei Knöpfe rechts neben der Uhrzeit,
-  // darunter Auswahl, Kommentare und das Schreibfeld. own = eigener Moment (nur ansehen).
+  // Baut Reaktionen, Knöpfe und Kommentare an eine Karte: die Reaktionen als Blase rechts oben am Kasten (wie auf der Video-Kachel:
+  // die zwei häufigsten Emojis + Zahl, Antippen klappt alle auf), die zwei Knöpfe (Emoji, Kommentar) rechts neben dem Text –
+  // bei den schmalen halben Karten neben der Uhrzeit, damit der Text nicht noch schmaler wird –, darunter Auswahl, Kommentare
+  // und das Schreibfeld. own = eigener Moment (nur ansehen, keine Knöpfe).
   function social(c, m, own) {
     var meta = c.querySelector(".moment-meta"); if (!meta || !m || !m.id) return c;
     var s = { card: c, m: m, own: !!own, ui: { pick: false, form: false, all: false, draft: "", err: "", pop: "", busy: false } };
-    s.chips = document.createElement("div"); s.chips.className = "ms-chips";
     s.foot = document.createElement("div"); s.foot.className = "moment-foot";
     s.acts = document.createElement("div"); s.acts.className = "ms-acts";
     s.below = document.createElement("div"); s.below.className = "ms-below";
-    c.insertBefore(s.chips, meta);
     c.insertBefore(s.foot, meta);
     s.foot.appendChild(meta); s.foot.appendChild(s.acts);
     c.insertBefore(s.below, s.foot.nextSibling);
+    if (!own) c.classList.add("moment--social");
     drawSocial(s);
     return c;
   }
@@ -881,16 +882,12 @@
     // Karten mit Kommentaren oder offenem Schreibfeld bekommen die ganze Breite
     s.card.classList.toggle("moment--open", ui.form || kom.length > 0);
 
-    s.chips.textContent = "";
-    WALL_REACT.filter(function (e) { return counts[e] > 0; }).forEach(function (e) {
-      var b = document.createElement(s.own ? "span" : "button");
-      b.className = "ms-chip" + (mine === e ? " is-on" : "") + (ui.pop === e ? " pop" : "");
-      if (!s.own) { b.type = "button"; b.setAttribute("aria-pressed", mine === e ? "true" : "false"); b.setAttribute("aria-label", "Mit " + e + " reagieren, bisher " + counts[e]); b.addEventListener("click", function () { reactWall(s, e); }); }
-      var e1 = document.createElement("span"); e1.className = "e"; e1.textContent = e;
-      var n = document.createElement("b"); n.textContent = String(counts[e]);
-      b.appendChild(e1); b.appendChild(n); s.chips.appendChild(b);
-    });
-    s.chips.hidden = !s.chips.childNodes.length;
+    var oldPill = s.card.querySelector(".ms-pill"); if (oldPill) oldPill.remove();
+    var pill = countsPill(counts);
+    if (pill) {
+      pill.className += " ms-pill" + (mine ? " is-mine" : "") + (ui.pop ? " is-pop" : "");
+      s.card.appendChild(pill);
+    }
 
     s.acts.textContent = "";
     if (!s.own) {
@@ -1320,8 +1317,10 @@
   function reactCounts(n) { return (daily.react && daily.react[n]) || {}; }
   // Blase auf der Kachel: zu = die zwei häufigsten Emojis + Zahl; Antippen klappt sie auf (alle Emojis mit Zahl),
   // ohne das Video zu starten; nach 6 s oder beim nächsten Tipp klappt sie wieder zu
-  function reactPill(n) {
-    var c = reactCounts(n), keys = Object.keys(c).filter(function (k) { return c[k] > 0; }).sort(function (a, b) { return c[b] - c[a]; });
+  function reactPill(n) { return countsPill(reactCounts(n)); }
+  // Dieselbe Blase hängt auf der MEET WALL rechts oben an einem Moment (drawSocial)
+  function countsPill(c) {
+    var keys = Object.keys(c).filter(function (k) { return c[k] > 0; }).sort(function (a, b) { return c[b] - c[a]; });
     if (!keys.length) return null;
     var t = 0; keys.forEach(function (k) { t += c[k]; });
     var p = document.createElement("span"); p.className = "clip-react";
