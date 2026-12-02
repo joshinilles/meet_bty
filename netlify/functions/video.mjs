@@ -21,7 +21,7 @@
 // Lokal (MEET_VIDEO_LOCAL_DIR gesetzt): statt R2 nimmt der Entwicklungs-Server die Datei unter /__media/<key> an.
 import { r2Config, presign, publicUrl, deleteObject, headObject, checkSetup, fetchWhy, PART_SIZE, multipartStart, multipartPartUrl, multipartListParts, multipartComplete, multipartAbort } from '../lib/r2.mjs';
 import { readDay, writeDay, publicView, isDay, readArchive, writeArchive, archivePut, archiveDrop, archiveView, listKeys } from '../lib/video-store.mjs';
-import { notifyDaily, dailyPayload } from '../lib/push.mjs';
+import { notifyDaily, dailyPayload, adventDoor } from '../lib/push.mjs';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-studio-pin' };
 const json = (obj, status = 200, extra = {}) =>
@@ -209,7 +209,7 @@ export default async (req) => {
       // Push an die Jugendlichen – nur beim ersten Mal an diesem Morgen, und nie länger als 8 s warten
       let pushed = { sent: 0, total: 0, skipped: !!old };
       if (!old) {
-        try { pushed = await Promise.race([notifyDaily(dailyPayload(day, n, entry.passage, entry.name)), new Promise((res) => setTimeout(() => res({ sent: -1, total: 0, timeout: true }), 8000))]); }
+        try { pushed = await Promise.race([notifyDaily(dailyPayload(day, n, entry.passage, entry.name, await adventDoor(day))), new Promise((res) => setTimeout(() => res({ sent: -1, total: 0, timeout: true }), 8000))]); }
         catch (e) { console.warn('[video] Push nicht verschickt:', msg(e)); }
       }
       return json({ ok: true, items: withUrls(items).map(publicView), pushed });

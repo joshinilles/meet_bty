@@ -106,16 +106,34 @@ export async function notifyDaily(payload) {
 
 // Nachrichtentexte für die Jugendlichen: Video 1 „Wir werden gemeinsam still“ mit der Bibelstelle, Video 2 „MEETmoment mit <Name>“.
 // Tippen öffnet die Startseite und spielt das Video gleich ab (?play=n).
-export function dailyPayload(day, n, passage, name) {
+// Im Advent (door = Nummer des Türchens, siehe adventDoor) heissen die beiden Nachrichten nach dem Türchen:
+// Video 1 „Das zweite Türchen ist da“, Video 2 „MEETmoment mit <Name>“ · „Der MEETmoment vom zweiten Türchen ist da.“
+const DOOR = ['erste', 'zweite', 'dritte', 'vierte', 'fünfte', 'sechste', 'siebte', 'achte', 'neunte', 'zehnte', 'elfte', 'zwölfte',
+  'dreizehnte', 'vierzehnte', 'fünfzehnte', 'sechzehnte', 'siebzehnte', 'achtzehnte', 'neunzehnte', 'zwanzigste',
+  'einundzwanzigste', 'zweiundzwanzigste', 'dreiundzwanzigste', 'vierundzwanzigste'];
+export function dailyPayload(day, n, passage, name, door) {
   const ref = short(passage, 80);
+  const nth = DOOR[door - 1];
+  if (nth && n === 1) return { title: 'Das ' + nth + ' Türchen ist da', body: (ref ? ref + ' · ' : '') + 'Schau, was dahinter steckt.', url: '/?play=1', tag: 'meet-daily-' + day + '-1' };
+  if (nth) return { title: 'MEETmoment' + (name ? ' mit ' + short(name, 30) : ''), body: 'Der MEETmoment vom ' + nth + 'n Türchen ist da.', url: '/?play=2', tag: 'meet-daily-' + day + '-2' };
   if (n === 1) return { title: 'Wir werden gemeinsam still', body: ref ? ref + ' · Das Video ist da.' : 'Das erste Video von heute ist da.', url: '/?play=1', tag: 'meet-daily-' + day + '-1' };
   return { title: 'MEETmoment' + (name ? ' mit ' + short(name, 30) : ''), body: ref ? ref + ' · Das Video ist da.' : 'Der MEETmoment von heute ist da.', url: '/?play=2', tag: 'meet-daily-' + day + '-2' };
 }
 
-// Der öffentliche Schlüssel steht in config.js; die Funktion liest ihn von dort, damit er nur an einer Stelle gepflegt wird
-let pubKeyCache = '';
-export async function publicKeyFromConfig() {
-  if (pubKeyCache) return pubKeyCache;
+// Nummer des Türchens für einen Tag im Adventskalender (1 = advent.from in config.js), sonst 0 – ausserhalb des Kalenders,
+// ohne „advent“ in config.js oder wenn sich die Datei nicht lesen lässt, bleiben die normalen Texte.
+export async function adventDoor(day) {
+  try {
+    const m = (await configText(/advent:\s*\{/)).match(/^\s*advent:\s*\{\s*from:\s*"(\d{4}-\d{2}-\d{2})"\s*,\s*until:\s*"(\d{4}-\d{2}-\d{2})"/m);
+    if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < m[1] || day > m[2]) return 0;
+    const utc = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+    return Math.round((utc(day) - utc(m[1])) / 86400000) + 1;
+  } catch (e) { return 0; }
+}
+
+// config.js liegt den Functions bei (netlify.toml included_files); je nach Bündelung an einer dieser Stellen.
+// „has“ wählt die Datei, die das Gesuchte enthält.
+async function configText(has) {
   try {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
@@ -125,10 +143,17 @@ export async function publicKeyFromConfig() {
     for (const file of candidates) {
       try {
         const txt = await fs.readFile(file, 'utf8');
-        const m = txt.match(/pushKey:\s*"([A-Za-z0-9_-]{80,100})"/);
-        if (m) return (pubKeyCache = m[1]);
+        if (has.test(txt)) return txt;
       } catch (e) { }
     }
   } catch (e) { }
   return '';
+}
+
+// Der öffentliche Schlüssel steht in config.js; die Funktion liest ihn von dort, damit er nur an einer Stelle gepflegt wird
+let pubKeyCache = '';
+export async function publicKeyFromConfig() {
+  if (pubKeyCache) return pubKeyCache;
+  const m = (await configText(/pushKey:\s*"[A-Za-z0-9_-]{80,100}"/)).match(/pushKey:\s*"([A-Za-z0-9_-]{80,100})"/);
+  return m ? (pubKeyCache = m[1]) : '';
 }
