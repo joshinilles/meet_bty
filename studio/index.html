@@ -230,6 +230,20 @@ textarea.cap:focus{border-color:var(--pink)}
       <div class="stack" id="webHomeList"></div>
       <button class="btn ghost block" id="btnWebHomeAll" hidden>Beide von der Startseite nehmen</button>
     </div>
+    <!-- Aufnahmen von heute, die auf diesem Gerät gesichert sind (IndexedDB) – falls iOS die Seite neu geladen hat -->
+    <div class="web" id="recHome" hidden>
+      <div class="web-head"><span class="lab lime">Gesichert auf diesem Gerät</span><span class="hint">nur heute</span></div>
+      <div class="stack" id="recHomeList"></div>
+    </div>
+    <details class="settings" id="lateUp">
+      <summary>Fertiges Video nachträglich hochladen</summary>
+      <div class="set">
+        <p class="hint">Für ein Video, das du schon gespeichert hast (z. B. für WhatsApp). Die Titelkarte wird für meet-bty.com weggelassen.</p>
+        <button class="btn ghost block" data-late="1">Video 1 · Start auswählen</button>
+        <button class="btn ghost block" data-late="2">Video 2 · MEETmoment auswählen</button>
+        <input class="filein" type="file" id="latePick" accept="video/mp4,video/*" tabindex="-1">
+      </div>
+    </details>
     <button class="btn ghost block" id="btnHlHome">MEETmoment-Highlight aus einem fertigen Video</button>
     <!-- Zeitraffer-Reel „Komm mit in meine Stille Zeit“: Stille Zeit als Zeitraffer aufnehmen + Voice-over einsprechen (eigene Seite) -->
     <a class="btn ghost block" id="btnZeitraffer" href="zeitraffer/" style="text-decoration:none">Zeitraffer und Voice-over aufnehmen</a>
@@ -753,6 +767,8 @@ function liveMode() { if (settings.live === 'wc' || settings.live === 'raw') ret
 function describeEncoder(e) {
   if (!e) return 'kein Encoder';
   if (e.kind === 'wc') return 'WebCodecs · H.264 + AAC (Ton 1:1) · MP4';
+  if (e.kind === 'saved') return 'gesicherte Aufnahme · MP4';
+  if (e.kind === 'datei') return 'fertiges Video · MP4';
   return 'Browser-Recorder · ' + (e.mime.startsWith('video/mp4') ? 'MP4' : 'WebM (WhatsApp nimmt das ggf. nicht an)');
 }
 function renderTech() {
@@ -884,17 +900,24 @@ class WCSession {
       await this.aenc.flush(); if (this.err) throw this.err;
     }
     this.muxer.finalize();
-    const buf = this.muxer.target.buffer; this.abort();
-    return new Blob([buf], { type: 'video/mp4' });
+    return this._release();
   }
   async finish() {
     if (this.aenc && this.aqLen > 0) this._flushAudio(this.aqLen);
     await this.venc.flush(); if (this.aenc) await this.aenc.flush();
     if (this.err) throw this.err;
     this.muxer.finalize();
-    const buf = this.muxer.target.buffer;
+    return this._release();
+  }
+  /* Fertige Datei als Blob – und alles andere sofort loslassen: der Muxer hält sonst alle Pakete UND die fertige Datei noch
+     einmal im Speicher. Bei einem 6-Minuten-Video (30.11.2026, 242 MB) waren das zusammen mit dem Blob über 700 MB, und iOS hat
+     die Seite beim Hochladen neu geladen – die Aufnahme war weg. */
+  _release() {
+    let buf = this.muxer.target.buffer;
     this.abort();
-    return new Blob([buf], { type: 'video/mp4' });
+    const blob = new Blob([buf], { type: 'video/mp4' });
+    buf = null; this.muxer = null; this.vchunks = null; this.aq = []; this.venc = null; this.aenc = null;
+    return blob;
   }
   abort() { try { if (this.venc && this.venc.state !== 'closed') this.venc.close(); } catch (e) { } try { if (this.aenc && this.aenc.state !== 'closed') this.aenc.close(); } catch (e) { } }
 }
@@ -1030,7 +1053,7 @@ async function startLiveWC() {
   let session = null, audioRec = null, timer = 0, raf = 0, frames = 0, skipped = 0, lastTs = -1, state = 'countdown', t0 = 0, stalls = 0;
   const audioChunks = [];
   liveReset(); ldiag('Weg: Direkt · ' + caps.avcCodec + ' · Ton: ' + caps.audioMp4);
-  const cleanup = () => { clearInterval(timer); cancelAnimationFrame(raf); stopCamMonitor(); recording = null; btn.classList.remove('on'); btn.disabled = false; $('#recTime').hidden = true; out.classList.remove('show', 'mirror'); $('#hudCorners').classList.remove('off'); };
+  const cleanup = () => { if (rc.onv) document.removeEventListener('visibilitychange', rc.onv); clearInterval(timer); cancelAnimationFrame(raf); stopCamMonitor(); recording = null; btn.classList.remove('on'); btn.disabled = false; $('#recTime').hidden = true; out.classList.remove('show', 'mirror'); $('#hudCorners').classList.remove('off'); };
   try {
     await countdown(3);
     session = new WCSession({ W, H, fps, bitrate, live: true, deferMux: true }); session.cutUs = cutUs();
@@ -1073,7 +1096,8 @@ async function startLiveWC() {
     const statTimer = setInterval(() => { if (state === 'live') ldiag(`läuft · ${frames} Frames · Encoder-Warteschlange ${session.busy} · Ton-Pakete ${audioChunks.length}` + (skipped ? ` · ${skipped} übersprungen` : '')); }, 5000);
     await new Promise(res => {
       rc.stop = () => { if (state !== 'live') return; state = 'stopping'; res(); };
-      document.addEventListener('visibilitychange', function onv() { if (document.hidden && recording === rc) { document.removeEventListener('visibilitychange', onv); ldiag('Seite in den Hintergrund → Stopp'); rc.stop(); } });
+      rc.onv = function onv() { if (document.hidden && recording === rc) { document.removeEventListener('visibilitychange', onv); ldiag('Seite in den Hintergrund → Stopp'); rc.stop(); } };
+      document.addEventListener('visibilitychange', rc.onv);
     });
     clearInterval(statTimer);
     const liveDur = (performance.now() - t0) / 1000;
@@ -1120,7 +1144,7 @@ async function startLiveRaw() {
   const segments = []; let chunks = [];
   liveReset(); ldiag('Weg: Kamera-Datei · ' + caps.mrMime);
   const opts = caps.isSafari ? { mimeType: caps.mrMime } : { mimeType: caps.mrMime, videoBitsPerSecond: Math.round(bitrate * 1.2), audioBitsPerSecond: 128000 };
-  const cleanup = () => { clearInterval(timer); stopCamMonitor(); recording = null; btn.classList.remove('on'); btn.disabled = false; $('#recTime').hidden = true; };
+  const cleanup = () => { if (rc.onv) document.removeEventListener('visibilitychange', rc.onv); clearInterval(timer); stopCamMonitor(); recording = null; btn.classList.remove('on'); btn.disabled = false; $('#recTime').hidden = true; };
   const startSegment = () => {
     chunks = []; sawVideo = false; smallRun = 0;
     try { rec = new MediaRecorder(stream, opts); } catch (e) { rec = new MediaRecorder(stream); }
@@ -1156,7 +1180,8 @@ async function startLiveRaw() {
     const statTimer = setInterval(() => { if (state === 'live') ldiag(`läuft · ${chunks.length} Pakete · letztes ${chunks.length ? (chunks[chunks.length - 1].size / 1024).toFixed(0) : 0} KB`); }, 5000);
     await new Promise(res => {
       rc.stop = () => { if (state !== 'live') return; state = 'stopping'; res(); };
-      document.addEventListener('visibilitychange', function onv() { if (document.hidden && recording === rc) { document.removeEventListener('visibilitychange', onv); ldiag('Seite in den Hintergrund → Stopp'); rc.stop(); } });
+      rc.onv = function onv() { if (document.hidden && recording === rc) { document.removeEventListener('visibilitychange', onv); ldiag('Seite in den Hintergrund → Stopp'); rc.stop(); } };
+      document.addEventListener('visibilitychange', rc.onv);
     });
     clearInterval(statTimer);
     btn.disabled = true; stopCamMonitor(); clearInterval(timer);
@@ -1569,7 +1594,7 @@ $('#btnIg').addEventListener('click', async () => {
 
 /* ---------- Result ---------- */
 let result = null;
-function showResult(blob, enc, procSecs, logLines) {
+function showResult(blob, enc, procSecs, logLines, opts) {
   $('#resLog').textContent = (logLines || []).join('\n'); $('#resLogBox').hidden = !(logLines && logLines.length); $('#resLogBox').open = false;
   const isMp4 = (blob.type || '').includes('mp4');
   const ext = isMp4 ? 'mp4' : 'webm';
@@ -1596,7 +1621,95 @@ function showResult(blob, enc, procSecs, logLines) {
   $('#btnHl').hidden = current.n !== 2;
   renderWeb(); webStatus();
   show('result');
+  if (!(opts && opts.noSave)) recSave(blob, current.n, name, result.type);
 }
+
+/* ---------- Aufnahmen auf dem Gerät sichern (IndexedDB) ----------
+   30.11.2026: Vincent drückte „Auf meet-bty.com stellen“, iOS lud die Seite neu (zu wenig Speicher bei 6 Minuten) und das Video
+   war weg – es lag nur im Arbeitsspeicher. Jetzt wird jede fertige Aufnahme sofort auf dem Gerät gespeichert; danach arbeitet
+   das Studio mit der gespeicherten Datei weiter (liegt auf dem Speicher statt im Arbeitsspeicher). Nach einem Neuladen steht
+   sie auf der Übersicht unter „Gesichert auf diesem Gerät“. Es bleiben nur die Aufnahmen von heute, je Video die letzte. */
+const recStore = {
+  db: null,
+  open() {
+    if (!this.db) this.db = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('kein IndexedDB'));
+      const r = indexedDB.open('meetstudio-rec', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rec', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('rec', mode); let out;
+      const r = fn(t.objectStore('rec')); if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('abgebrochen'));
+    });
+  },
+  put(rec) { return this.run('readwrite', s => s.put(rec)); },
+  get(id) { return this.run('readonly', s => s.get(id)); },
+  all() { return this.run('readonly', s => s.getAll()); },
+  del(id) { return this.run('readwrite', s => s.delete(id)); }
+};
+async function recSave(blob, n, name, type) {
+  const id = todayKey() + '-' + n;
+  try {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
+    await recStore.put({ id, day: todayKey(), n, name, type, size: blob.size, at: Date.now(), speaker: n === 2 ? speakerName() : '', blob });
+    const back = await recStore.get(id);
+    // mit der gespeicherten Datei weiterarbeiten: so gibt iOS den Arbeitsspeicher der Aufnahme frei
+    if (back && back.blob && back.blob.size === blob.size && result && result.blob === blob) {
+      const t = $('#resvid'), pos = t.currentTime || 0, playing = !t.paused;
+      URL.revokeObjectURL(result.url);
+      result.blob = back.blob; result.url = URL.createObjectURL(back.blob); result.file = new File([back.blob], result.name, { type: result.type });
+      t.src = result.url; if (pos) t.addEventListener('loadedmetadata', () => { try { t.currentTime = pos; if (playing) t.play(); } catch (e) { } }, { once: true });
+      const a = $('#lnkDownload'); if (a) a.href = result.url;
+    }
+    recRender();
+  } catch (e) { console.warn('Aufnahme nicht auf dem Gerät gesichert:', e); toast('Hinweis: Die Aufnahme liess sich nicht auf dem Gerät sichern. Bitte zuerst speichern, dann hochladen.', 6000); }
+}
+async function recRender() {
+  const box = $('#recHome'), list = $('#recHomeList'); if (!box) return;
+  let recs = [];
+  try { recs = await recStore.all(); } catch (e) { box.hidden = true; return; }
+  // alte Tage wegräumen (je Video ~40 MB pro Minute)
+  for (const r of recs) if (r.day !== todayKey()) { try { await recStore.del(r.id); } catch (e) { } }
+  recs = recs.filter(r => r.day === todayKey()).sort((a, b) => a.n - b.n);
+  box.hidden = !recs.length; list.innerHTML = '';
+  for (const r of recs) {
+    const row = document.createElement('div'); row.className = 'webrow';
+    const t = document.createElement('div'); const st = document.createElement('strong'); st.textContent = VIDEOS[r.n].name + (r.speaker ? ' · ' + r.speaker : '');
+    const d = new Date(r.at); const sm = document.createElement('small'); sm.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ' · ' + (r.size / 1048576).toFixed(0) + ' MB';
+    t.appendChild(st); t.appendChild(sm);
+    const acts = document.createElement('div'); acts.className = 'webacts';
+    const o = document.createElement('button'); o.className = 'btn ghost lime'; o.textContent = 'Öffnen'; o.addEventListener('click', () => recOpen(r.id));
+    const x = document.createElement('button'); x.className = 'btn ghost'; x.textContent = 'Löschen';
+    x.addEventListener('click', async () => { if (!confirm(VIDEOS[r.n].name + ' von diesem Gerät löschen? Was schon auf meet-bty.com steht, bleibt dort.')) return; try { await recStore.del(r.id); } catch (e) { } recRender(); });
+    acts.appendChild(o); acts.appendChild(x); row.appendChild(t); row.appendChild(acts); list.appendChild(row);
+  }
+}
+async function recOpen(id) {
+  let r = null; try { r = await recStore.get(id); } catch (e) { }
+  if (!r || !r.blob) { toast('Diese Aufnahme ist nicht mehr auf dem Gerät'); recRender(); return; }
+  current = VIDEOS[r.n];
+  showResult(r.blob, { kind: 'saved' }, null, ['Gesicherte Aufnahme von ' + new Date(r.at).toLocaleTimeString('de-CH')], { noSave: true });
+  $('#resName').textContent = r.name || $('#resName').textContent;
+  $('#resProc').textContent = 'auf dem Gerät gesichert';
+}
+/* Fertiges Video nachträglich auf meet-bty.com stellen (z. B. die für WhatsApp gespeicherte Datei) – ohne neu zu verarbeiten */
+let lateN = 2;
+document.querySelectorAll('[data-late]').forEach(b => b.addEventListener('click', () => { lateN = Number(b.dataset.late) || 2; $('#latePick').value = ''; $('#latePick').click(); }));
+$('#latePick').addEventListener('change', () => {
+  const f = $('#latePick').files && $('#latePick').files[0]; if (!f) return;
+  if (!/mp4|quicktime/.test(f.type || '') && !/\.(mp4|mov)$/i.test(f.name || '')) { toast('Bitte ein MP4-Video wählen', 4000); return; }
+  current = VIDEOS[lateN];
+  const typed = f.type === 'video/mp4' ? f : new File([f], (f.name || 'video').replace(/\.[^.]+$/, '') + '.mp4', { type: 'video/mp4' });
+  showResult(typed, { kind: 'datei' }, null, ['Fertiges Video: ' + (f.name || 'ohne Namen')], { noSave: true });
+  $('#resProc').textContent = 'nachträglich ausgewählt';
+});
+recRender();
 
 /* ---------- meet-bty.com: Video auf die Startseite stellen (Function video, Datei direkt zu Cloudflare R2) ----------
    Ablauf: op=sign (vorsignierte Adresse) → PUT der Videodatei mit Fortschritt → Titelkarte als JPEG ebenso →
@@ -1844,6 +1957,105 @@ async function cardlessBlob(blob) {
   const last = vs[vs.length - 1];
   return { blob: new Blob([mx.target.buffer], { type: 'video/mp4' }), duration: (last.cts - v0 + last.duration) / vts - t0 };
 }
+/* Fassung ohne Titelkarte direkt in Stücken hochladen (seit 30.11.2026). cardlessBlob() baute die ganze Datei erst im
+   Arbeitsspeicher (alle Pakete + fertige Datei = noch einmal die doppelte Videogrösse) – bei 6 Minuten hat iOS die Seite neu
+   geladen. Jetzt schreibt der Muxer in einen StreamTarget mit reserviertem Platz fürs Inhaltsverzeichnis (moov) vorne; jedes
+   volle Stück (partSize, 8 MB) geht sofort hoch und wird freigegeben. Nur das erste Stück bleibt bis zum Schluss, weil der
+   Muxer dort am Ende moov und die mdat-Grösse einträgt. Bild- und Tonpakete werden zeitlich verzahnt gelesen, damit der Muxer
+   nichts puffern muss. Gibt null zurück, wenn am Schnitt kein Schlüsselbild liegt (dann geht das Video mit Karte hoch).
+   Fehler mit e.cardless = Fassung nicht baubar → Aufrufer lädt das Original hoch; Netzfehler werden weitergereicht. */
+async function uploadCardless(blob, n, onProgress, onState) {
+  const cut = cutUs() / 1e6;
+  const an = await analyzeFile(blob, { aborted: false }, () => { });
+  const v = an.video, a = an.audio && !an.audio.silent ? an.audio : null;
+  if (!v || !/^avc1/.test(v.codec || '') || an.audio === null) return null;
+  const vs = v.samples, vts = v.timescale, v0 = vs[0].cts;
+  const k = vs.findIndex(x => x.is_sync && (x.cts - v0) / vts >= cut - 0.02);
+  if (k < 0 || (vs[k].cts - v0) / vts > cut + 0.25 || k >= vs.length - 1) return null;
+  const t0 = (vs[k].cts - v0) / vts;
+  const vsel = vs.slice(k);
+  const ats = a ? a.timescale : 1, a0 = a && a.samples.length ? a.samples[0].cts : 0;
+  const asel = a ? a.samples.filter(x => (x.cts - a0) / ats >= t0 - 0.001) : [];
+  // zeitlich verzahnt: Reihenfolge innerhalb einer Spur bleibt, zwischen den Spuren nach Zeit
+  const order = []; for (let i = 0, j = 0; i < vsel.length || j < asel.length;) {
+    const tv = i < vsel.length ? ((vsel[i].dts != null ? vsel[i].dts : vsel[i].cts) - v0) / vts : Infinity, ta = j < asel.length ? (asel[j].cts - a0) / ats : Infinity;
+    if (tv <= ta) order.push({ x: vsel[i++], v: true }); else order.push({ x: asel[j++], v: false });
+  }
+  const payload = order.reduce((s, o) => s + o.x.size, 0);
+  const { Muxer, StreamTarget } = window.Mp4Muxer;
+  const mp = await webCall('mp-start', { n, type: 'video/mp4', size: payload + 4 * 1048576 });
+  const PS = mp.partSize, bufs = new Map();
+  let written = 0, next = 2, sent = 0, broken = null;
+  const fail = m => Object.assign(new Error(m), { cardless: true });
+  const onData = (data, pos) => {
+    for (let off = 0; off < data.length;) {
+      const q = pos + off, i = Math.floor(q / PS) + 1, o = q - (i - 1) * PS, take = Math.min(data.length - off, PS - o);
+      if (i > 1 && i < next) { broken = broken || fail('Muxer schreibt in ein schon hochgeladenes Stück (' + i + ')'); return; }
+      let b = bufs.get(i); if (!b) { b = new Uint8Array(PS); bufs.set(i, b); }
+      b.set(data.subarray(off, off + take), o); off += take;
+    }
+    written = Math.max(written, pos + data.length);
+  };
+  const put = async (i, len) => {
+    const part = mp.parts[i - 1];
+    if (!part) throw fail('Video grösser als angemeldet (Stück ' + i + ')');
+    const b = bufs.get(i), bytes = len === PS ? b.buffer : b.slice(0, len).buffer;
+    for (let attempt = 1; ; attempt++) {
+      try { await putWithProgress(part.url, bytes, 'video/mp4', p => onProgress(Math.min(1, (sent + p * len) / payload))); break; }
+      catch (e) {
+        if (!e.retry || attempt >= 3) throw Object.assign(e, { message: 'Stück ' + i + ': ' + e.message });
+        if (onState) onState('Stück ' + i + ' wird wiederholt (' + attempt + ') …');
+        await new Promise(r => setTimeout(r, 1500 * attempt));
+      }
+    }
+    sent += len; bufs.delete(i);
+  };
+  // volle Stücke ab Nr. 2 hochladen; mit final auch das angefangene letzte
+  const flush = async (final) => {
+    if (broken) throw broken;
+    for (;;) {
+      const start = (next - 1) * PS;
+      if (final ? start >= written : written < start + PS) break;
+      await put(next, Math.min(PS, written - start)); next++;
+    }
+  };
+  try {
+    const mcfg = { target: new StreamTarget({ onData }), video: { codec: 'avc', width: v.width, height: v.height }, fastStart: { expectedVideoChunks: vsel.length, expectedAudioChunks: asel.length }, firstTimestampBehavior: 'offset' };
+    if (a) mcfg.audio = { codec: 'aac', sampleRate: a.sampleRate, numberOfChannels: a.channels };
+    let mx; try { mx = new Muxer(mcfg); } catch (e) { throw fail('Muxer: ' + e.message); }
+    let vmeta = { decoderConfig: { codec: v.codec, codedWidth: v.width, codedHeight: v.height, description: v.description } };
+    const ameta = a ? { decoderConfig: { codec: 'mp4a.40.2', sampleRate: a.sampleRate, numberOfChannels: a.channels, description: a.description } } : null;
+    // zusammenhängende Pakete (in Zeitreihenfolge) in Blöcken bis 2 MB lesen
+    let i = 0;
+    while (i < order.length) {
+      let j = i, start = order[i].x.offset, end = start + order[i].x.size;
+      while (j + 1 < order.length && order[j + 1].x.offset === end && end - start < 2 * 1048576) { j++; end += order[j].x.size; }
+      const buf = new Uint8Array(await blob.slice(start, end).arrayBuffer()); let p = 0;
+      if (buf.length !== end - start) throw new Error('Video liess sich nicht lesen (' + buf.length + ' statt ' + (end - start) + ' Byte)');
+      for (let q = i; q <= j; q++) {
+        const { x, v: isV } = order[q], d = buf.slice(p, p + x.size); p += x.size;
+        try {
+          if (isV) { mx.addVideoChunkRaw(d, x.is_sync ? 'key' : 'delta', ((x.cts - v0) / vts - t0) * 1e6, x.duration / vts * 1e6, vmeta); vmeta = undefined; }
+          else mx.addAudioChunkRaw(d, 'key', ((x.cts - a0) / ats - t0) * 1e6, x.duration / ats * 1e6, ameta);
+        } catch (e) { throw fail('Muxer: ' + e.message); }
+      }
+      i = j + 1;
+      await flush(false);
+    }
+    try { mx.finalize(); } catch (e) { throw fail('Muxer: ' + e.message); }
+    if (broken) throw broken;
+    if (onState) onState('Letzte Stücke werden hochgeladen …');
+    await put(1, Math.min(PS, written));
+    await flush(true);
+    if (onState) onState('Video wird zusammengesetzt …');
+    await webCall('mp-complete', { n, key: mp.key, uploadId: mp.uploadId, size: written });
+    const last = vs[vs.length - 1];
+    return { key: mp.key, size: written, duration: (last.cts - v0 + last.duration) / vts - t0 };
+  } catch (e) {
+    webCall('mp-abort', { n, key: mp.key, uploadId: mp.uploadId }).catch(() => { });
+    throw e;
+  } finally { bufs.clear(); }
+}
 $('#btnWeb').addEventListener('click', async () => {
   if (!result || web.busy) return;
   if (!webPin()) { toast('Zuerst die Studio-PIN in den Einstellungen eintragen', 4000); return; }
@@ -1854,23 +2066,22 @@ $('#btnWeb').addEventListener('click', async () => {
   let lock = null; try { if (navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch (e) { }
   try {
     state.textContent = 'Titelkarte wird weggelassen …';
-    let up = null; try { up = await cardlessBlob(result.blob); } catch (e) { console.warn('Fassung ohne Titelkarte nicht möglich:', e); }
-    const upBlob = up ? up.blob : result.blob, upType = up ? 'video/mp4' : result.type;
-    const mb = (upBlob.size / 1048576).toFixed(0);
-    const videoKey = await uploadVideo(upBlob, upType, current.n,
-      p => { bar.style.width = (p * 100).toFixed(1) + '%'; state.textContent = 'Video wird hochgeladen … ' + Math.round(p * 100) + ' % von ' + mb + ' MB'; },
-      t => { state.textContent = t; });
+    const mb = (result.blob.size / 1048576).toFixed(0);
+    const onP = p => { bar.style.width = (p * 100).toFixed(1) + '%'; state.textContent = 'Video wird hochgeladen … ' + Math.round(p * 100) + ' % von ' + mb + ' MB'; };
+    const onS = t => { state.textContent = t; };
+    let up = null;
+    try { up = await uploadCardless(result.blob, current.n, onP, onS); }
+    catch (e) { if (!e.cardless) throw e; console.warn('Fassung ohne Titelkarte nicht möglich:', e); up = null; }
+    const rv = $('#resvid');
+    if (!up) up = { key: await uploadVideo(result.blob, result.type, current.n, onP, onS), size: result.blob.size, duration: isFinite(rv.duration) ? rv.duration : 0, card: true };
     let posterKey = '';
     try {
       state.textContent = 'Vorschaubild wird hochgeladen …';
-      const purl = up ? URL.createObjectURL(upBlob) : result.url;
-      const pb = await posterBlob(purl, up ? 1.5 : cutUs() / 1e6 + 1.5);
-      if (up) URL.revokeObjectURL(purl);
+      const pb = await posterBlob(result.url, cutUs() / 1e6 + 1.5); // Standbild kurz nach der Titelkarte, aus dem Original
       if (pb) { const ps = await webCall('sign', { n: current.n, kind: 'poster', type: 'image/jpeg', size: pb.size }); await putWithProgress(ps.uploadUrl, await pb.arrayBuffer(), 'image/jpeg', null); posterKey = ps.key; }
     } catch (e) { console.warn('Titelkarte nicht hochgeladen:', e); }
-    const rv = $('#resvid'), dur = up ? up.duration : (isFinite(rv.duration) ? rv.duration : 0);
     state.textContent = 'Wird eingetragen …';
-    const j = await webCall('publish', { n: current.n, key: videoKey, posterKey, size: upBlob.size, duration: dur, passage: getRef(), name: current.n === 2 ? speakerName() : '', title: current.n === 2 ? 'MEETmoment' : 'Start' });
+    const j = await webCall('publish', { n: current.n, key: up.key, posterKey, size: up.size, duration: up.duration, passage: getRef(), name: current.n === 2 ? speakerName() : '', title: current.n === 2 ? 'MEETmoment' : 'Start' });
     web.day = todayKey(); web.items = j.items || [];
     const pu = j.pushed || {}; toast('Das Video ist jetzt auf meet-bty.com' + (pu.sent > 0 ? ' · Push an ' + pu.sent + (pu.sent === 1 ? ' Gerät' : ' Geräte') : pu.total > 0 && !pu.skipped ? ' · Push nicht verschickt' : ''), 5000);
   } catch (e) {
