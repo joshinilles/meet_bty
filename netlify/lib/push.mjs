@@ -1,6 +1,7 @@
 // Web Push für meet-bty.com – ein Versandweg für drei Richtungen:
 //   · an das Gerät, das eine Frage gestellt hat (Antwort ist da)        → wall.mjs pushAnswer()
 //   · an die Moderatoren (neuer MEETmoment wartet, neue Frage zum Text)  → notifyModerators(), ausgelöst von submission-created.mjs
+//     (und von wall.mjs ?op=comment: neuer Kommentar auf der Wand wartet)
 //   · an die Jugendlichen, sobald ein Morgen-Video online ist            → notifyDaily(), ausgelöst von video.mjs (publish)
 // Braucht auf Netlify VAPID_PRIVATE_KEY (und VAPID_SUBJECT = mailto:…); der öffentliche Schlüssel steht in config.js (pushKey)
 // oder in VAPID_PUBLIC_KEY. Ohne Schlüssel wird nichts verschickt, alles andere funktioniert weiter.
@@ -78,6 +79,12 @@ export const moderatorPayload = {
     body: short(q.text, 140) || 'Eine Frage zum Text wartet auf eine Antwort.',
     url: '/studio/wall/?tab=questions',
     tag: 'meet-mod-frage-' + q.id
+  }),
+  comment: (k) => ({
+    title: 'Neuer Kommentar wartet',
+    body: short(k.text, 140) || 'Ein Kommentar auf der MEET WALL wartet auf Freigabe.',
+    url: '/studio/wall/?tab=pending',
+    tag: 'meet-mod-kommentar-' + k.id
   }),
   test: (name) => ({
     title: 'MEET_ Portal · Test',

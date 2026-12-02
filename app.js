@@ -554,6 +554,7 @@
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (j) {
         wallState.items = (j && j.items) || [];
+        applyHold(wallState.items);
         wallState.loaded = true;
         wallState.stale = false;
         try { localStorage.setItem(LIST_KEY, JSON.stringify({ items: wallState.items, at: Date.now() })); } catch (e) {}
@@ -623,7 +624,7 @@
     clearInterval(wallState.timer);
     wallState.timer = setInterval(function () {
       if (state.screen !== "wall" || document.hidden) return;
-      fetchWall().then(function () { wallState.shown = 0; renderWall(); markSeen(); }).catch(function () {});
+      fetchWall().then(function () { refreshWall(); markSeen(); }).catch(function () {});
     }, POLL_MS);
   }
   window.addEventListener("meet:screen", function () { if (state.screen !== "wall") clearInterval(wallState.timer); });
@@ -649,8 +650,9 @@
       el.wallList.appendChild(loading);
     }
     fetchWall()
-      .then(function () { wallState.shown = 0; renderWall(); markSeen(); return checkOwn(); })
-      .then(function (changed) { if (changed) { wallState.shown = 0; renderWall(); } })
+      .then(function () { refreshWall(); markSeen(); return checkOwn(); })
+      .then(function (changed) { if (changed) refreshWall(); return checkKom(); })
+      .then(function (changed) { if (changed) refreshWall(); })
       .catch(function (err) {
         console.warn("[MEET] Wand nicht geladen:", err);
         if (wallState.loaded) return;
@@ -667,7 +669,8 @@
   // Eigene Momente: heutige stehen oben unter „Von dir“, ältere wandern in die Tagesgruppen (Gestern, Datum).
   function ownEntry(o, approved) {
     var live = approved.filter(function (m) { return m.text === o.text; })[0];
-    return { text: o.text, ts: (live && live.ts) || o.ts, passage: (live && live.passage) || o.passage, own: o, live: !!live };
+    return { text: o.text, ts: (live && live.ts) || o.ts, passage: (live && live.passage) || o.passage, own: o, live: !!live,
+      id: live ? live.id : "", r: live ? live.r : null, c: live ? live.c : null };
   }
   function ownMeta(e) {
     return e.live ? "Dein MEETmoment · Danke fürs Teilen!"
@@ -683,6 +686,7 @@
       why.textContent = (e.own.reason || "Diesmal passt er nicht auf die Wand.") + " Danke trotzdem fürs Teilen, wir haben ihn gelesen.";
       c.appendChild(why);
     }
+    if (e.live && e.id) social(c, e, true); // was andere dazu hinterlassen haben – nur ansehen
     return c;
   }
 
@@ -704,7 +708,7 @@
         if (!j || !j.seasons) return;
         archive.seasons = j.seasons;
         try { localStorage.setItem(ARCHIVE_CACHE, JSON.stringify({ seasons: j.seasons })); } catch (e) {}
-        if (state.screen === "wall") { wallState.shown = 0; renderWall(); }
+        if (state.screen === "wall") refreshWall();
       }).catch(function () {});
   }
   var WD_SHORT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -747,7 +751,7 @@
     var texts = items.filter(function (m) { return !m.video; });
     var ownShown = texts.filter(function (m) { return m.own; }).length;
     el.wallKicker.textContent = wallState.week ? "Die letzte Woche" : wallState.past ? "Heute und die letzten Tage" : "Heute · " + cfg.passage;
-    el.wallHint.textContent = wallState.week ? "Was andere in der letzten Woche bei MEET erlebt haben. Anonym, ohne Namen." : "Was andere heute bei MEET erlebt haben. Anonym, ohne Namen.";
+    el.wallHint.textContent = wallState.week ? "Was andere in der letzten Woche bei MEET erlebt haben. Anonym, ohne Namen. Reagier mit einem Emoji oder schreib etwas dazu." : "Was andere heute bei MEET erlebt haben. Anonym, ohne Namen. Reagier mit einem Emoji oder schreib etwas dazu.";
     el.wallPast.hidden = wallState.past || !hasPast;
     if (!items.length) {
       note(wallState.week ? "In der letzten Woche ist noch nichts auf der Wand gelandet."
@@ -771,7 +775,7 @@
         el.wallList.appendChild(groupHead(g));
         lastGroup = g;
       }
-      el.wallList.appendChild(m.video ? videoCard(m.video) : m.own ? ownCard(m) : card(m.text, timeLabel(m.ts), false));
+      el.wallList.appendChild(m.video ? videoCard(m.video) : m.own ? ownCard(m) : social(card(m.text, timeLabel(m.ts), false), m, false));
     }
     wallState.shown = end;
     el.wallMore.hidden = end >= items.length;
@@ -805,6 +809,216 @@
     c.appendChild(t);
     c.appendChild(m);
     return c;
+  }
+
+  // ---- Reaktionen und Kommentare zu den Momenten der anderen (wall.mjs ?op=react / ?op=comment) ----
+  // Reagieren: ein Emoji je Gerät und Moment, nochmal tippen nimmt es zurück. Nur ermutigende Emojis – die Momente sind persönlich.
+  // Kommentieren: anonym, höchstens 280 Zeichen; erscheint erst nach der Freigabe, auf dem eigenen Gerät sofort als „ist unterwegs“.
+  // Eigene Momente: was andere hinterlassen haben, steht darunter – ohne Knöpfe.
+  var WALL_REACT = ["❤️", "🙏", "🙌", "🔥", "🥹", "💪"]; // dieselbe Liste prüft die Funktion (lib/wall-store.mjs)
+  var RX_KEY = "meet:wall-rx", KOM_KEY = "meet:wall-comments", KOM_MAX = 280, KOM_SHOWN = 3;
+  var SMILE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.2A8.5 8.5 0 1 1 12.8 3.5"/><path d="M8.7 14.2c.8 1.1 2 1.8 3.3 1.8s2.5-.7 3.3-1.8"/><path d="M9 9.8v.4M15 9.8v.4"/><path d="M19 2.5v5M16.5 5h5"/></svg>';
+  var TALK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16V16h-9.5L6 19.5V16H4z"/></svg>';
+  function readRx() { try { var v = JSON.parse(localStorage.getItem(RX_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
+  function saveRx(rx) {
+    // nur merken, was noch auf der Wand hängen kann (die Wand führt höchstens 150 Momente)
+    var keys = Object.keys(rx);
+    if (keys.length > 300) keys.sort().slice(0, keys.length - 300).forEach(function (k) { delete rx[k]; });
+    try { localStorage.setItem(RX_KEY, JSON.stringify(rx)); } catch (e) {}
+  }
+  function readKom() {
+    try {
+      var l = JSON.parse(localStorage.getItem(KOM_KEY) || "[]"), cut = Date.now() - 14 * 864e5;
+      return Array.isArray(l) ? l.filter(function (k) { return k && k.id && k.mid && k.text && Date.parse(k.ts) > cut; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveKom(list) { try { localStorage.setItem(KOM_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {} }
+  // Die Wand kommt mit 15 s Zwischenspeicher: eine gerade gesetzte Reaktion gilt so lange, bis der Server sie sicher kennt
+  var rxHold = {};
+  function applyHold(items) {
+    var t = Date.now();
+    items.forEach(function (m) { var h = rxHold[m.id]; if (!h) return; if (h.until < t) { delete rxHold[m.id]; return; } m.r = h.r; });
+  }
+  function wallBusy() { return !!el.wallList.querySelector(".ms-form, .ms-pick"); }
+  function refreshWall() { if (wallBusy()) return; wallState.shown = 0; renderWall(); }
+  function komWhen(ts) {
+    var d = ts ? new Date(ts) : null; if (!d || isNaN(d)) return "";
+    return dayKey(d) === dayKey(new Date()) ? timeLabel(ts) : d.getDate() + "." + (d.getMonth() + 1) + ".";
+  }
+  // Kommentare unter einem Moment: die freigegebenen, dazu die eigenen, die noch unterwegs sind (oder nicht gezeigt werden)
+  function komFor(m) {
+    var live = (m.c || []).slice(), ids = live.map(function (k) { return k.id; });
+    var mineIds = [], extra = [];
+    readKom().forEach(function (k) {
+      if (k.mid !== m.id) return;
+      if (ids.indexOf(k.id) >= 0) { mineIds.push(k.id); return; }
+      if (k.status === "wartet") extra.push({ id: k.id, text: k.text, ts: k.ts, mine: true, state: "wartet" });
+      else if (k.status === "nein" && Date.now() - Date.parse(k.ts) < 2 * 864e5) extra.push({ id: k.id, text: k.text, ts: k.ts, mine: true, state: "nein" });
+    });
+    extra.sort(function (a, b) { return a.ts > b.ts ? 1 : -1; });
+    return live.map(function (k) { return { id: k.id, text: k.text, ts: k.ts, mine: mineIds.indexOf(k.id) >= 0, state: "frei" }; }).concat(extra);
+  }
+  // Baut Reaktionen, Knöpfe und Kommentare an eine Karte: Emojis direkt unter dem Text, die zwei Knöpfe rechts neben der Uhrzeit,
+  // darunter Auswahl, Kommentare und das Schreibfeld. own = eigener Moment (nur ansehen).
+  function social(c, m, own) {
+    var meta = c.querySelector(".moment-meta"); if (!meta || !m || !m.id) return c;
+    var s = { card: c, m: m, own: !!own, ui: { pick: false, form: false, all: false, draft: "", err: "", pop: "", busy: false } };
+    s.chips = document.createElement("div"); s.chips.className = "ms-chips";
+    s.foot = document.createElement("div"); s.foot.className = "moment-foot";
+    s.acts = document.createElement("div"); s.acts.className = "ms-acts";
+    s.below = document.createElement("div"); s.below.className = "ms-below";
+    c.insertBefore(s.chips, meta);
+    c.insertBefore(s.foot, meta);
+    s.foot.appendChild(meta); s.foot.appendChild(s.acts);
+    c.insertBefore(s.below, s.foot.nextSibling);
+    drawSocial(s);
+    return c;
+  }
+  function drawSocial(s) {
+    var m = s.m, ui = s.ui, counts = m.r || {}, mine = s.own ? "" : (readRx()[m.id] || "");
+    var oldField = s.below.querySelector("textarea"); if (oldField) ui.draft = oldField.value;
+    var kom = komFor(m);
+    // Karten mit Kommentaren oder offenem Schreibfeld bekommen die ganze Breite
+    s.card.classList.toggle("moment--open", ui.form || kom.length > 0);
+
+    s.chips.textContent = "";
+    WALL_REACT.filter(function (e) { return counts[e] > 0; }).forEach(function (e) {
+      var b = document.createElement(s.own ? "span" : "button");
+      b.className = "ms-chip" + (mine === e ? " is-on" : "") + (ui.pop === e ? " pop" : "");
+      if (!s.own) { b.type = "button"; b.setAttribute("aria-pressed", mine === e ? "true" : "false"); b.setAttribute("aria-label", "Mit " + e + " reagieren, bisher " + counts[e]); b.addEventListener("click", function () { reactWall(s, e); }); }
+      var e1 = document.createElement("span"); e1.className = "e"; e1.textContent = e;
+      var n = document.createElement("b"); n.textContent = String(counts[e]);
+      b.appendChild(e1); b.appendChild(n); s.chips.appendChild(b);
+    });
+    s.chips.hidden = !s.chips.childNodes.length;
+
+    s.acts.textContent = "";
+    if (!s.own) {
+      var add = document.createElement("button"); add.type = "button"; add.className = "ms-btn ms-add"; add.innerHTML = SMILE_SVG;
+      add.setAttribute("aria-label", "Mit einem Emoji reagieren"); add.setAttribute("aria-expanded", ui.pick ? "true" : "false");
+      add.addEventListener("click", function () { ui.pick = !ui.pick; ui.pop = ""; drawSocial(s); });
+      var talk = document.createElement("button"); talk.type = "button"; talk.className = "ms-btn ms-kom"; talk.innerHTML = TALK_SVG;
+      talk.setAttribute("aria-label", "Kommentar schreiben"); talk.setAttribute("aria-expanded", ui.form ? "true" : "false");
+      if (kom.length) { var kn = document.createElement("b"); kn.textContent = String(kom.length); talk.appendChild(kn); }
+      talk.addEventListener("click", function () {
+        ui.form = !ui.form; ui.err = ""; ui.pop = ""; if (ui.form) ui.pick = false;
+        drawSocial(s);
+        if (ui.form) { var f = s.below.querySelector("textarea"); if (f) { try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); } try { s.card.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" }); } catch (e) {} } }
+      });
+      s.acts.appendChild(add); s.acts.appendChild(talk);
+    }
+    s.acts.hidden = s.own;
+
+    s.below.textContent = "";
+    if (ui.pick && !s.own) {
+      var pick = document.createElement("div"); pick.className = "ms-pick"; pick.setAttribute("role", "group"); pick.setAttribute("aria-label", "Emoji wählen");
+      WALL_REACT.forEach(function (e) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = e; b.className = mine === e ? "is-on" : "";
+        b.setAttribute("aria-label", "Mit " + e + " reagieren"); b.setAttribute("aria-pressed", mine === e ? "true" : "false");
+        b.addEventListener("click", function () { reactWall(s, e); });
+        pick.appendChild(b);
+      });
+      s.below.appendChild(pick);
+    }
+    if (kom.length) {
+      var list = document.createElement("div"); list.className = "ms-list";
+      var shown = ui.all || kom.length <= KOM_SHOWN ? kom : kom.slice(kom.length - KOM_SHOWN + 1);
+      if (shown.length < kom.length) {
+        var more = document.createElement("button"); more.type = "button"; more.className = "wall-past ms-more";
+        more.textContent = "Alle " + kom.length + " Kommentare zeigen";
+        more.addEventListener("click", function () { ui.all = true; drawSocial(s); });
+        list.appendChild(more);
+      }
+      shown.forEach(function (k) {
+        var it = document.createElement("div"); it.className = "ms-c" + (k.mine ? " ms-c--own" : "") + (k.state === "nein" ? " ms-c--no" : "");
+        var p = document.createElement("p"); p.textContent = k.text;
+        var w = document.createElement("span");
+        w.textContent = k.state === "wartet" ? "Dein Kommentar · ist unterwegs" : k.state === "nein" ? "Dein Kommentar · diesmal nicht auf der Wand"
+          : [k.mine ? "Dein Kommentar" : "", komWhen(k.ts)].filter(Boolean).join(" · ");
+        it.appendChild(p); it.appendChild(w); list.appendChild(it);
+      });
+      s.below.appendChild(list);
+    }
+    if (ui.form && !s.own) {
+      var form = document.createElement("form"); form.className = "ms-form"; form.noValidate = true;
+      var field = document.createElement("textarea"); field.rows = 2; field.maxLength = KOM_MAX; field.value = ui.draft || "";
+      field.placeholder = "Schreib etwas Ermutigendes …"; field.setAttribute("aria-label", "Dein Kommentar zu diesem Moment");
+      var row = document.createElement("div"); row.className = "ms-form-row";
+      var hint = document.createElement("span"); hint.className = "ms-form-hint"; hint.textContent = "Anonym. Es kann einen Moment dauern, bis dein Kommentar erscheint.";
+      var send = document.createElement("button"); send.type = "submit"; send.className = "btn btn--primary btn--sm ms-send"; send.textContent = ui.busy ? "Sendet …" : "Senden"; send.disabled = ui.busy;
+      row.appendChild(hint); row.appendChild(send);
+      form.appendChild(field); form.appendChild(row);
+      if (ui.err) { var er = document.createElement("p"); er.className = "ms-err"; er.setAttribute("role", "alert"); er.textContent = ui.err; form.appendChild(er); }
+      form.addEventListener("submit", function (ev) { ev.preventDefault(); sendKom(s, field.value); });
+      s.below.appendChild(form);
+    }
+    s.below.hidden = !s.below.childNodes.length;
+  }
+  // Reaktion setzen, wechseln oder zurücknehmen: sofort sichtbar, der Server bestätigt mit den echten Zahlen
+  function reactWall(s, e) {
+    var m = s.m, rx = readRx(), old = rx[m.id] || "", next = old === e ? "" : e;
+    var before = JSON.parse(JSON.stringify(m.r || {}));
+    var r = JSON.parse(JSON.stringify(before));
+    if (old && r[old]) { r[old]--; if (!r[old]) delete r[old]; }
+    if (next) r[next] = (r[next] || 0) + 1;
+    function put(counts, mine) {
+      m.r = counts; rxHold[m.id] = { r: counts, until: Date.now() + 25000 };
+      var all = readRx(); if (mine) all[m.id] = mine; else delete all[m.id]; saveRx(all);
+    }
+    put(r, next);
+    s.ui.pick = false; s.ui.pop = next; drawSocial(s);
+    fetch(WALL_URL + "?op=react", {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ id: m.id, device: deviceId(), emoji: next })
+    })
+      .then(function (res) { if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
+      .then(function (j) { if (j && j.r) { put(j.r, next); s.ui.pop = ""; drawSocial(s); } })
+      .catch(function () { put(before, old); s.ui.pop = ""; drawSocial(s); }); // nicht angekommen: zurück auf den alten Stand
+  }
+  function sendKom(s, raw) {
+    var text = String(raw || "").replace(/\s+/g, " ").trim().slice(0, KOM_MAX), ui = s.ui;
+    if (ui.busy) return;
+    if (!text) { ui.err = "Schreib erst ein paar Worte."; drawSocial(s); return; }
+    ui.busy = true; ui.err = ""; drawSocial(s);
+    fetch(WALL_URL + "?op=comment", {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ id: s.m.id, device: deviceId(), text: text })
+    })
+      .then(function (res) { return res.json().catch(function () { return {}; }).then(function (j) { if (!res.ok || !j.id) throw new Error(j.error || ""); return j; }); })
+      .then(function (j) {
+        var list = readKom().filter(function (k) { return k.id !== j.id; });
+        list.unshift({ id: j.id, mid: s.m.id, text: text, ts: j.ts || new Date().toISOString(), status: "wartet" });
+        saveKom(list);
+        var f = s.below.querySelector("textarea"); if (f) f.value = "";
+        ui.busy = false; ui.form = false; ui.draft = ""; drawSocial(s);
+      })
+      .catch(function (err) {
+        ui.busy = false; ui.err = (err && err.message) || "Das hat gerade nicht geklappt. Probier es gleich noch einmal."; drawSocial(s);
+      });
+  }
+  // Fragt nach, was aus den eigenen Kommentaren geworden ist, die noch unterwegs sind
+  function checkKom() {
+    var list = readKom(), onWall = {};
+    wallState.items.forEach(function (m) { (m.c || []).forEach(function (k) { onWall[k.id] = true; }); });
+    var changed = false;
+    list.forEach(function (k) { if (k.status === "wartet" && onWall[k.id]) { k.status = "frei"; changed = true; } });
+    var open = list.filter(function (k) { return k.status === "wartet"; }).slice(0, 10);
+    if (!open.length) { if (changed) saveKom(list); return Promise.resolve(false); } // was schon an der Wand hängt, zeigt die Wand selbst
+    return fetch(WALL_URL + "?op=mine", {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ comments: open.map(function (k) { return k.id; }) })
+    })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (j) {
+        var seen = false;
+        (j.comments || []).forEach(function (st, i) {
+          if (!st || !st.status || st.status === "wartet" || st.status === "frei") return; // „frei“ zeigt die Wand selbst, sobald sie neu geladen ist
+          open[i].status = st.status; changed = true; seen = true;
+        });
+        if (changed) saveKom(list);
+        return seen;
+      })
+      .catch(function () { if (changed) saveKom(list); return false; });
   }
 
   function dayKey(d) { return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
@@ -885,6 +1099,11 @@
     m.textContent = e.q ? ["Deine Frage", when, e.q.status === "beantwortet" ? "beantwortet" : "noch offen"].filter(Boolean).join(" · ")
       : [when, e.m.wall ? "auf der Wand" : ""].filter(Boolean).join(" · ");
     c.appendChild(m);
+    // Hängt der Moment auf der MEET WALL, stehen die Reaktionen und Kommentare der anderen auch hier darunter
+    if (e.m && e.m.wall) {
+      var live = wallState.items.filter(function (x) { return x.text === e.m.text; })[0];
+      if (live && (live.r || live.c)) social(c, live, true);
+    }
     return c;
   }
   function renderMine() {
@@ -1289,6 +1508,6 @@
   if (wallUnlocked()) fetchWall().catch(function () {}); // Zahl der neuen Momente für den Heute-Screen
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) checkAsks();
-    if (!document.hidden && wallUnlocked()) fetchWall().then(function () { if (state.screen === "wall") { wallState.shown = 0; renderWall(); markSeen(); } }).catch(function () {});
+    if (!document.hidden && wallUnlocked()) fetchWall().then(function () { if (state.screen === "wall") { refreshWall(); markSeen(); } }).catch(function () {});
   });
 })();

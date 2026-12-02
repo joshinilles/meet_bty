@@ -164,6 +164,18 @@ Ablauf im Hintergrund:
    (ohne PIN, nur bei exakt bekanntem Text) ab und zeigt sie unter dem eigenen Moment: „diesmal nicht auf der Wand“ plus Begründung.
 4. Die Seite holt `/.netlify/functions/wall` bei jedem Öffnen der Wand (15 s Cache, höchstens 150 Einträge, 20 pro Seite).
 
+**Reaktionen und Kommentare** (seit 2. Dezember 2026): Unter jedem Moment der anderen stehen zwei Knöpfe – Emoji und Kommentar.
+- *Reagieren:* sechs ermutigende Emojis (❤️ 🙏 🙌 🔥 🥹 💪, Liste `WALL_REACT` in `app.js` und `netlify/lib/wall-store.mjs` – bewusst kein freies Feld),
+  eine Reaktion je Gerät und Moment, nochmal tippen nimmt sie zurück. `?op=react` (ohne PIN) schreibt nach `rx.json`
+  (`{ Moment-id: { Geräte-Hash: Emoji } }`, geschrieben nur bei unverändertem ETag); das Gerät merkt sich die eigene Reaktion in `meet:wall-rx`.
+- *Kommentieren:* anonym, höchstens 280 Zeichen. `?op=comment` (ohne PIN) legt den Kommentar als `kp/<id>` ab („wartet“), die Moderatoren
+  bekommen eine Push. Auf dem eigenen Gerät steht er sofort unter dem Moment („Dein Kommentar · ist unterwegs“, `meet:wall-comments`, 14 Tage).
+  **Freigabe** im Reiter „Wartet“ der Freigabeseite (mit dem Moment, zu dem er gehört): „Freigeben“ schreibt ihn nach `comments.json`,
+  „Nicht zeigen“ legt ihn ohne Begründung ab (das Gerät zeigt zwei Tage „diesmal nicht auf der Wand“). Freigegebene Kommentare stehen im Reiter
+  „Auf der Wand“ unter dem Moment und lassen sich dort „Entfernen“. Grenzen: 5 wartende Kommentare je Gerät, 150 insgesamt.
+- Die Wand liefert beides mit (`r` = Zahlen je Emoji, `c` = freigegebene Kommentare). Eigene Momente zeigen Reaktionen und Kommentare der anderen
+  ohne Knöpfe – auf der Wand und unter „Meine MEET-Momente“. Nimmt man einen Moment von der Wand, verschwinden seine Reaktionen und Kommentare mit.
+
 Voraussetzungen auf Netlify: `STUDIO_PIN` gesetzt; Blobs braucht keine Einrichtung. Datenschutz: freigegebene Momente sind öffentlich, aber ohne Namen;
 auf Wunsch (Mail) in der Freigabeseite „Von der Wand nehmen“.
 

@@ -1,8 +1,14 @@
 // MEET WALL: liefert die freigegebenen Momente aus (GET, öffentlich, anonym) und
 // nimmt die Freigabe-Entscheidungen der Prüfseite entgegen (POST mit Studio-PIN, ?op=…).
-//   GET  /.netlify/functions/wall                      → { items: [{id,text,passage,date,ts}], updated }
-//   POST ?op=pending   (PIN)                            → { items: wartende Momente }
-//   POST ?op=approved  (PIN)                            → { items: freigegebene Momente }
+//   GET  /.netlify/functions/wall                      → { items: [{id,text,passage,date,ts, r?, c?}], updated }
+//        r = Reaktionen { Emoji: Anzahl } · c = freigegebene Kommentare [{id,text,ts}] (beides nur, wenn vorhanden)
+//   POST ?op=react, Body {id, device, emoji} (ohne PIN) → { ok, id, r }   auf einen Moment reagieren (eine Reaktion je Gerät,
+//        emoji "" nimmt sie zurück; erlaubt sind nur die Emojis aus WALL_REACT)
+//   POST ?op=comment, Body {id, device, text} (ohne PIN) → { ok, id, ts } Kommentar zu einem Moment – wartet auf Freigabe (kp/<id>)
+//   POST ?op=pending   (PIN)                            → { items: wartende Momente, comments: wartende Kommentare (mit .moment = Text des Moments) }
+//   POST ?op=approved  (PIN)                            → { items: freigegebene Momente (mit r und c) }
+//   POST ?op=comment-approve | comment-reject | comment-remove, Body {id} (PIN) → { ok, id, status }
+//        Kommentar freigeben, nicht zeigen oder wieder von der Wand nehmen
 //   POST ?op=approve, Body {id}                         → { ok, id }
 //   POST ?op=reject | unpublish, Body {id, reason}      → { ok, id }  (reason = kurze Begründung für den Absender)
 //   POST ?op=private   (PIN)                            → { items: Momente ohne Haken (mit Name, nie auf der Wand), neueste zuerst }
@@ -17,23 +23,42 @@
 //   POST ?op=mod-unsubscribe, Body {endpoint} (PIN)  → { ok, items }   Abo dieses Geräts wieder löschen
 //   POST ?op=mod-subs (PIN)                          → { items: [{name, at, hash}], pushReady }  wer bekommt Bescheid
 //   POST ?op=mod-test, Body {endpoint} (PIN)         → { ok, pushed, why }  Test-Push an dieses Gerät
-//   POST ?op=mine, Body {texts:[…], questions:[…]} (ohne PIN)
-//        → { items: [{status: frei|nein|wartet, reason}], questions: [{status: offen|beantwortet, answer, by, answeredAt}] }
-//          Stand der eigenen Momente und Fragen (nur bei exakt bekanntem Text)
+//   POST ?op=mine, Body {texts:[…], questions:[…], comments:[id…]} (ohne PIN)
+//        → { items: [{status: frei|nein|wartet, reason}], questions: [{status: offen|beantwortet, answer, by, answeredAt}],
+//            comments: [{status: frei|nein|wartet|weg}] }
+//          Stand der eigenen Momente und Fragen (nur bei exakt bekanntem Text) und der eigenen Kommentare (nur mit ihrer id)
 // PIN: Header x-studio-pin = Umgebungsvariable STUDIO_PIN (dieselbe wie im MEET DAILY Studio).
-import { readJson, writeJson, remove, listKeys, readIndex, writeIndex, publicView, normText, textHash, newId } from '../lib/wall-store.mjs';
-import { sendPush, pushReady, cleanSubscription, endpointHash, listModerators, moderatorPayload } from '../lib/push.mjs';
+import { readJson, writeJson, remove, listKeys, readIndex, writeIndex, publicView, normText, textHash, newId,
+  updateJson, devHash, readReactions, readComments, reactionCounts, WALL_REACT, COMMENT_MAX } from '../lib/wall-store.mjs';
+import { sendPush, pushReady, cleanSubscription, endpointHash, listModerators, moderatorPayload, notifyModerators } from '../lib/push.mjs';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-studio-pin' };
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra } });
+
+const ID_RE = /^[a-z0-9-]{6,40}$/;
+const PENDING_COMMENTS_MAX = 150;  // so viele Kommentare dürfen insgesamt auf Freigabe warten
+const PENDING_PER_DEVICE = 5;      // und so viele von einem Gerät
+const REACT_PER_MOMENT = 3000;     // Obergrenze je Moment, damit niemand den Speicher füllt
+// Hängt einem Moment an, was andere dazu hinterlassen haben: Reaktionszahlen und freigegebene Kommentare (ohne Geräte-Hash)
+function withSocial(m, rx, kom) {
+  const r = reactionCounts(rx[m.id]);
+  const c = Array.isArray(kom[m.id]) ? kom[m.id].map((k) => ({ id: k.id, text: k.text, ts: k.ts })) : [];
+  if (Object.keys(r).length) m.r = r;
+  if (c.length) m.c = c;
+  return m;
+}
+const socialItems = async (idx) => {
+  const [rx, kom] = await Promise.all([readReactions().catch(() => ({})), readComments().catch(() => ({}))]);
+  return idx.map((m) => withSocial({ ...m }, rx, kom));
+};
 
 export default async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
   if (req.method === 'GET') {
     try {
-      const items = (await readIndex()).map(publicView);
+      const items = await socialItems((await readIndex()).map(publicView));
       return json({ items, updated: new Date().toISOString() }, 200, { 'Cache-Control': 'public, max-age=15' });
     } catch (e) {
       return json({ error: 'Wand gerade nicht erreichbar: ' + msg(e) }, 502);
@@ -59,9 +84,49 @@ export default async (req) => {
     }
   }
 
+  // Ohne PIN: auf einen Moment der Wand reagieren (eine Reaktion je Gerät und Moment) oder einen Kommentar dazu schreiben.
+  // Kommentare warten wie die Momente selbst auf Freigabe; die Moderatoren bekommen Bescheid.
+  if (op === 'react' || op === 'comment') {
+    const mid = typeof body.id === 'string' && ID_RE.test(body.id) ? body.id : '';
+    const rawDev = typeof body.device === 'string' ? body.device.trim() : '';
+    if (!mid || rawDev.length < 8 || rawDev.length > 64) return json({ error: 'id oder device fehlt' }, 400);
+    const dev = devHash(rawDev);
+    try {
+      const ids = new Set((await readIndex()).map((m) => m.id));
+      if (!ids.has(mid)) return json({ error: 'Diesen Moment gibt es nicht mehr auf der Wand.' }, 404);
+      if (op === 'react') {
+        const emoji = typeof body.emoji === 'string' ? body.emoji : '';
+        if (emoji && !WALL_REACT.includes(emoji)) return json({ error: 'Dieses Emoji gibt es hier nicht' }, 400);
+        const all = await updateJson('rx.json', {}, (rx) => {
+          for (const k of Object.keys(rx)) if (!ids.has(k)) delete rx[k]; // Momente, die nicht mehr auf der Wand sind
+          const m = rx[mid] || {};
+          if (!emoji) delete m[dev];
+          else if (m[dev] || Object.keys(m).length < REACT_PER_MOMENT) m[dev] = emoji;
+          if (Object.keys(m).length) rx[mid] = m; else delete rx[mid];
+          return rx;
+        });
+        return json({ ok: true, id: mid, r: reactionCounts(all[mid]) });
+      }
+      const text = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim().slice(0, COMMENT_MAX) : '';
+      if (!text) return json({ error: 'Bitte schreib etwas.' }, 400);
+      const waiting = (await Promise.all((await listKeys('kp/')).map((k) => readJson(k, null)))).filter(Boolean);
+      const same = waiting.find((k) => k.dev === dev && k.mid === mid && normText(k.text) === normText(text));
+      if (same) return json({ ok: true, id: same.id, ts: same.ts }); // doppelt getippt
+      if (waiting.length >= PENDING_COMMENTS_MAX) return json({ error: 'Gerade sind sehr viele Kommentare unterwegs. Probier es später noch einmal.' }, 429);
+      if (waiting.filter((k) => k.dev === dev).length >= PENDING_PER_DEVICE) return json({ error: 'Deine letzten Kommentare sind noch unterwegs. Warte kurz, bis sie da sind.' }, 429);
+      const k = { id: newId(), mid, text, ts: new Date().toISOString(), dev, status: 'wartet' };
+      await writeJson('kp/' + k.id, k);
+      try { await notifyModerators(moderatorPayload.comment(k)); } catch (e) { }
+      return json({ ok: true, id: k.id, ts: k.ts });
+    } catch (e) {
+      return json({ error: msg(e) }, 502);
+    }
+  }
+
   if (op === 'mine') {
     const strs = (a) => (Array.isArray(a) ? a.filter((t) => typeof t === 'string').slice(0, 5) : []);
     const texts = strs(body.texts), qs = strs(body.questions);
+    const kids = Array.isArray(body.comments) ? body.comments.filter((t) => typeof t === 'string' && ID_RE.test(t)).slice(0, 10) : [];
     try {
       const approved = texts.length ? new Set((await readIndex()).map((m) => normText(m.text))) : new Set();
       const items = await Promise.all(texts.map(async (t) => {
@@ -73,7 +138,12 @@ export default async (req) => {
         const a = await readJson('qa/' + textHash(t), null);
         return a ? { status: 'beantwortet', answer: a.answer || '', by: a.by || '', answeredAt: a.answeredAt || '' } : { status: 'offen' };
       }));
-      return json({ items, questions });
+      const comments = await Promise.all(kids.map(async (cid) => {
+        if (await readJson('kp/' + cid, null)) return { status: 'wartet' };
+        const d = await readJson('kd/' + cid, null);
+        return { status: !d ? 'weg' : d.status === 'frei' ? 'frei' : 'nein' };
+      }));
+      return json({ items, questions, comments });
     } catch (e) {
       return json({ error: msg(e) }, 502);
     }
@@ -114,7 +184,7 @@ export default async (req) => {
     }
   }
 
-  const id = typeof body.id === 'string' && /^[a-z0-9-]{6,40}$/.test(body.id) ? body.id : '';
+  const id = typeof body.id === 'string' && ID_RE.test(body.id) ? body.id : '';
   const reason = typeof body.reason === 'string' ? body.reason.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
   const answer = typeof body.answer === 'string' ? body.answer.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim().slice(0, 1200) : '';
   const by = typeof body.by === 'string' ? body.by.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
@@ -124,9 +194,14 @@ export default async (req) => {
       const keys = await listKeys('p/');
       const items = (await Promise.all(keys.map((k) => readJson(k, null)))).filter(Boolean);
       items.sort((a, b) => (a.ts < b.ts ? 1 : -1));
-      return json({ items });
+      // Wartende Kommentare, älteste zuerst, jeweils mit dem Text des Moments, zu dem sie gehören (ohne Geräte-Hash)
+      const texts = new Map((await readIndex()).map((m) => [m.id, m.text]));
+      const comments = (await Promise.all((await listKeys('kp/')).map((k) => readJson(k, null)))).filter(Boolean)
+        .map((k) => ({ id: k.id, mid: k.mid, text: k.text, ts: k.ts, moment: texts.get(k.mid) || '' }));
+      comments.sort((a, b) => (a.ts > b.ts ? 1 : -1));
+      return json({ items, comments });
     }
-    if (op === 'approved') return json({ items: await readIndex() });
+    if (op === 'approved') return json({ items: await socialItems(await readIndex()) });
     // Frage von Hand nachtragen (Prüfseite): wenn die Mail da ist, die Einsendung aber nicht gespeichert wurde.
     // Gleiche Form wie aus submission-created; die Antwort findet das Gerät später über den Wortlaut (qa/<hash>).
     if (op === 'question-add') {
@@ -162,6 +237,26 @@ export default async (req) => {
       return json({ items: items.slice(0, 100) });
     }
     if (!id) return json({ error: 'id fehlt' }, 400);
+
+    // Kommentar freigeben, nicht zeigen (wartend) oder wieder von der Wand nehmen (schon freigegeben)
+    if (op === 'comment-approve' || op === 'comment-reject' || op === 'comment-remove') {
+      const k = await readJson('kp/' + id, null) || await readJson('kd/' + id, null);
+      if (!k) return json({ error: 'Kommentar nicht gefunden' }, 404);
+      k.status = op === 'comment-approve' ? 'frei' : 'nein';
+      k.decidedAt = new Date().toISOString();
+      await writeJson('kd/' + id, k);
+      await remove('kp/' + id);
+      const ids = new Set((await readIndex()).map((m) => m.id));
+      await updateJson('comments.json', {}, (all) => {
+        for (const mid of Object.keys(all)) if (!ids.has(mid)) delete all[mid]; // Momente, die nicht mehr auf der Wand sind
+        const list = (Array.isArray(all[k.mid]) ? all[k.mid] : []).filter((x) => x.id !== id);
+        if (k.status === 'frei' && ids.has(k.mid)) list.push({ id, text: k.text, ts: k.ts });
+        list.sort((a, b) => (a.ts > b.ts ? 1 : -1));
+        if (list.length) all[k.mid] = list.slice(-30); else delete all[k.mid];
+        return all;
+      });
+      return json({ ok: true, id, status: k.status });
+    }
 
     // Frage beantworten (Antwort landet beim Fragenden) oder ohne Antwort ablegen
     if (op === 'question-answer' || op === 'question-done') {

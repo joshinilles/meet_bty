@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="../../assets/apple-touch-icon.png">
 <link rel="stylesheet" href="../../styles.css">
 <style>
-/* Prüfseite der MEET WALL: wartende Momente freigeben oder ablehnen, freigegebene wieder von der Wand nehmen.
+/* Prüfseite der MEET WALL: wartende Momente und Kommentare freigeben oder ablehnen, freigegebene wieder von der Wand nehmen.
    Nutzt dieselbe Studio-PIN wie das MEET DAILY Studio (gleicher Speicherplatz im Browser). */
 .mod{gap:16px;min-height:auto;padding-top:8px}
 .mod-head{display:flex;flex-direction:column;gap:8px}
@@ -61,6 +61,18 @@
 .q-log{display:flex;flex-direction:column;gap:4px;font-family:var(--mono);font-size:11.5px;color:var(--soft)}
 .q-log .ok{color:var(--lime)}
 .q-log .bad{color:var(--sunl)}
+/* Kommentare zu Momenten: wartend im Reiter „Wartet“ (mit dem Moment, zu dem sie gehören), freigegebene unter dem Moment im Reiter „Auf der Wand“ */
+.wall>.moment--k::before{background:var(--pink)}
+.k-to{margin:0 0 8px;padding:8px 10px;border-left:3px solid rgba(255,255,255,.25);border-radius:0 10px 10px 0;background:rgba(255,255,255,.05);font-size:13px;line-height:1.45;color:var(--soft)}
+.k-to b{display:block;font-family:var(--head);font-size:12px;color:var(--muted);margin-bottom:2px}
+.k-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.k-item{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-left:3px solid var(--pink);border-radius:0 10px 10px 0;background:rgba(255,255,255,.06)}
+.k-item p{flex:1;min-width:0;margin:0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.k-item span{display:block;margin-top:3px;font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--muted)}
+.k-item button{flex:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;padding:4px 2px}
+.k-item button:hover{color:var(--sunl)}
+.k-item.is-busy{opacity:.5;pointer-events:none}
+.k-rx{margin-top:8px;font-size:13px;color:var(--soft)}
 </style>
 </head>
 <body>
@@ -74,7 +86,7 @@
   <div class="mod-head">
     <div class="kicker">Freigabe</div>
     <h1 class="wall-title">MEET WALL<span class="wall-bar" aria-hidden="true"></span></h1>
-    <p class="hint">Was hier freigegeben wird, steht anonym auf meet-bty.com. Namen von anderen, Adressen oder Verletzendes: nicht zeigen. Wer abgelehnt wird, sieht auf seinem Gerät die kurze Begründung. Unter „Fragen“ stehen die Fragen zum Text – nur für uns, nie auf der Wand. Was du dort als Antwort schreibst, sieht nur die Person, die gefragt hat, auf ihrem Gerät unter „Deine Frage“.</p>
+    <p class="hint">Was hier freigegeben wird, steht anonym auf meet-bty.com. Namen von anderen, Adressen oder Verletzendes: nicht zeigen. Wer abgelehnt wird, sieht auf seinem Gerät die kurze Begründung. Unter „Fragen“ stehen die Fragen zum Text – nur für uns, nie auf der Wand. Was du dort als Antwort schreibst, sieht nur die Person, die gefragt hat, auf ihrem Gerät unter „Deine Frage“. Kommentare zu einem Moment warten ebenfalls unter „Wartet“; freigegebene stehen unter „Auf der Wand“ beim Moment und lassen sich dort wieder entfernen.</p>
   </div>
   <div class="pin">
     <label class="sr-only" for="pin">Studio-PIN</label>
@@ -116,7 +128,7 @@
   var SETTINGS_KEY = "meetstudio:settings:v2"; // dieselbe PIN wie im Studio
   var $ = function (id) { return document.getElementById(id); };
   var el = { pin: $("pin"), load: $("load"), list: $("list"), state: $("state"), nP: $("nPending"), nA: $("nApproved"), nQ: $("nQuestions"), tabs: [$("tabPending"), $("tabApproved"), $("tabQuestions")] };
-  var data = { pending: [], approved: [], questions: [], done: [], private: [] };
+  var data = { pending: [], comments: [], approved: [], questions: [], done: [], private: [] };
   var tab = "pending";
   try { var qt = new URLSearchParams(location.search).get("tab"); if (qt === "approved" || qt === "questions") tab = qt; } catch (e) {} // Reiter aus dem Portal-Link
   var showPast = false; // „Auf der Wand“ und „Privat“ zeigen zuerst nur den heutigen Tag, wie die Wand selbst
@@ -179,6 +191,7 @@
     Promise.all([call("pending"), call("approved"), call("questions"), call("questions-done"), Promise.resolve({ items: [] })])
       .then(function (r) {
         data.pending = r[0].items || [];
+        data.comments = r[0].comments || [];
         data.approved = r[1].items || [];
         data.questions = r[2].items || [];
         data.done = r[3].items || [];
@@ -205,7 +218,7 @@
   function groupHead(text) { var h = document.createElement("div"); h.className = "label wall-group"; h.textContent = text; return h; }
 
   function render() {
-    el.nP.textContent = data.pending.length;
+    el.nP.textContent = data.pending.length + data.comments.length;
     var tk = dayKey(new Date());
     // Zähler: nur heute, solange die letzten Tage eingeklappt sind – wie die Liste selbst
     el.nA.textContent = showPast ? data.approved.length : data.approved.filter(function (m) { return dayOfItem(m) === tk; }).length;
@@ -223,8 +236,9 @@
       if (!showPast) items = items.filter(function (m) { return dayOfItem(m) === todayKey; });
     }
     var hasDone = tab === "questions" && data.done.length > 0;
-    if (!items.length && !(byDay && hasPast) && !hasDone) { state(pushNote || (tab === "pending" ? "Nichts wartet. Alles geprüft." : tab === "questions" ? "Keine offenen Fragen." : tab === "private" ? "Noch keine Momente ohne Haken." : "Noch nichts auf der Wand.")); pushNote = ""; return; }
-    state(pushNote || (items.length ? "" : tab === "questions" ? "Keine offenen Fragen." : tab === "private" ? "Heute ist noch kein Moment ohne Haken gekommen." : "Heute ist noch nichts auf der Wand."));
+    var hasKom = tab === "pending" && data.comments.length > 0;
+    if (!items.length && !(byDay && hasPast) && !hasDone && !hasKom) { state(pushNote || (tab === "pending" ? "Nichts wartet. Alles geprüft." : tab === "questions" ? "Keine offenen Fragen." : tab === "private" ? "Noch keine Momente ohne Haken." : "Noch nichts auf der Wand.")); pushNote = ""; return; }
+    state(pushNote || (items.length || hasKom ? "" : tab === "questions" ? "Keine offenen Fragen." : tab === "private" ? "Heute ist noch kein Moment ohne Haken gekommen." : "Heute ist noch nichts auf der Wand."));
     pushNote = "";
     var lastDay = null;
     items.forEach(function (m) {
@@ -249,9 +263,28 @@
         acts.appendChild(btn("Von der Wand nehmen", "btn btn--no", function () { askWhy(c, "unpublish", m); }));
       }
       c.appendChild(t); c.appendChild(meta);
+      if (tab === "approved") social(c, m);
       if (tab !== "private") c.appendChild(acts); // Momente ohne Haken: nur lesen, nichts zu entscheiden
       el.list.appendChild(c);
     });
+    // Wartende Kommentare: jeweils mit dem Moment, zu dem sie gehören
+    if (hasKom) {
+      el.list.appendChild(groupHead(data.comments.length === 1 ? "1 Kommentar wartet" : data.comments.length + " Kommentare warten"));
+      data.comments.forEach(function (k) {
+        var c = document.createElement("article"); c.className = "moment moment--k";
+        var to = document.createElement("p"); to.className = "k-to";
+        var tb = document.createElement("b"); tb.textContent = "Kommentar zu diesem Moment";
+        var mt = k.moment || "(Der Moment hängt nicht mehr an der Wand.)";
+        to.appendChild(tb); to.appendChild(document.createTextNode(mt.length > 220 ? mt.slice(0, 217) + "…" : mt));
+        var t = document.createElement("p"); t.className = "moment-text"; t.textContent = k.text;
+        var meta = document.createElement("div"); meta.className = "moment-meta"; meta.textContent = when(k.ts);
+        var acts = document.createElement("div"); acts.className = "acts";
+        acts.appendChild(btn("Freigeben", "btn btn--primary", function () { actKom(c, "comment-approve", k); }));
+        acts.appendChild(btn("Nicht zeigen", "btn btn--no", function () { actKom(c, "comment-reject", k); }));
+        c.appendChild(to); c.appendChild(t); c.appendChild(meta); c.appendChild(acts);
+        el.list.appendChild(c);
+      });
+    }
     if (byDay && hasPast) {
       var past = document.createElement("button"); past.type = "button"; past.className = "wall-past";
       past.textContent = showPast ? "Nur heute anzeigen" : "Momente der letzten Tage ansehen";
@@ -287,6 +320,41 @@
         });
       }
     }
+  }
+
+  // „Auf der Wand“: Reaktionen (nur Zahlen) und freigegebene Kommentare unter dem Moment, jeder Kommentar mit „Entfernen“
+  function social(card, m) {
+    var r = m.r || {}, keys = Object.keys(r);
+    if (keys.length) { var rx = document.createElement("div"); rx.className = "k-rx"; rx.textContent = keys.map(function (e) { return e + " " + r[e]; }).join("   "); card.appendChild(rx); }
+    if (!m.c || !m.c.length) return;
+    var list = document.createElement("div"); list.className = "k-list";
+    m.c.forEach(function (k) {
+      var it = document.createElement("div"); it.className = "k-item";
+      var p = document.createElement("p"); p.textContent = k.text;
+      var w = document.createElement("span"); w.textContent = "Kommentar · " + when(k.ts); p.appendChild(w);
+      it.appendChild(p);
+      it.appendChild(btn("Entfernen", "", function () {
+        it.classList.add("is-busy");
+        call("comment-remove", { id: k.id })
+          .then(function () { m.c = m.c.filter(function (x) { return x.id !== k.id; }); render(); })
+          .catch(function (e) { it.classList.remove("is-busy"); state(e.message); });
+      }));
+      list.appendChild(it);
+    });
+    card.appendChild(list);
+  }
+  function actKom(card, op, k) {
+    card.classList.add("is-busy");
+    call(op, { id: k.id })
+      .then(function () {
+        data.comments = data.comments.filter(function (x) { return x.id !== k.id; });
+        if (op === "comment-approve") {
+          var m = data.approved.filter(function (x) { return x.id === k.mid; })[0];
+          if (m) { m.c = (m.c || []).concat([{ id: k.id, text: k.text, ts: k.ts }]); }
+        }
+        render();
+      })
+      .catch(function (e) { card.classList.remove("is-busy"); state(e.message); });
   }
 
   // Antworten: die Antwort landet auf dem Gerät der Person, die gefragt hat (unter „Deine Frage“ auf der Startseite)

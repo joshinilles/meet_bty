@@ -454,16 +454,18 @@
   // ---------- WALL ----------
   function loadWall() {
     return Promise.all([call(WALL, "pending"), call(WALL, "questions"), fetch(WALL, { cache: "no-store" }).then(function (r) { return r.json(); }).catch(function () { return { items: [] }; }), call(WALL, "mod-subs").catch(function () { return null; }), Promise.resolve({ items: [] })])
-      .then(function (r) { data.pending = r[0].items || []; data.questions = r[1].items || []; data.approved = r[2].items || []; if (r[3]) mods = { items: r[3].items || [], pushReady: r[3].pushReady !== false }; data.private = r[4].items || []; renderWall(); renderNotify(); });
+      .then(function (r) { data.pending = r[0].items || []; data.comments = r[0].comments || []; data.questions = r[1].items || []; data.approved = r[2].items || []; if (r[3]) mods = { items: r[3].items || [], pushReady: r[3].pushReady !== false }; data.private = r[4].items || []; renderWall(); renderNotify(); });
   }
   function renderWall() {
     var tk = dayKey(new Date());
-    el.nP.textContent = data.pending.length; el.nQ.textContent = data.questions.length;
+    var nKom = (data.comments || []).length, nWait = data.pending.length + nKom; // wartende Momente und Kommentare zusammen
+    el.nP.textContent = nWait; el.nQ.textContent = data.questions.length;
     el.nA.textContent = data.approved.filter(function (m) { var d = new Date(m.ts); return !isNaN(d) && dayKey(d) === tk; }).length;
-    el.stP.classList.toggle("is-hot", data.pending.length > 0); el.stQ.classList.toggle("is-hot", data.questions.length > 0);
-    document.title = (data.pending.length + data.questions.length ? "(" + (data.pending.length + data.questions.length) + ") " : "") + "MEET_ Portal";
+    el.stP.classList.toggle("is-hot", nWait > 0); el.stQ.classList.toggle("is-hot", data.questions.length > 0);
+    document.title = (nWait + data.questions.length ? "(" + (nWait + data.questions.length) + ") " : "") + "MEET_ Portal";
     el.pendList.innerHTML = "";
-    if (!data.pending.length) el.pendList.appendChild(empty("Nichts wartet. Alles geprüft."));
+    if (!nWait) el.pendList.appendChild(empty("Nichts wartet. Alles geprüft."));
+    if (nKom) el.pendList.appendChild(more("/studio/wall/?tab=pending", nKom === 1 ? "1 Kommentar wartet auf Freigabe" : nKom + " Kommentare warten auf Freigabe"));
     data.pending.slice(0, 5).forEach(function (m) {
       var it = item("item");
       it.appendChild(text(m.text));
