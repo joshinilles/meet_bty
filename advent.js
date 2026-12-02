@@ -22,6 +22,16 @@
   var lookOn = key >= cfg.from && key <= lookUntil;
   root.classList.toggle("xmas", lookOn);
 
+  // App-Icon: Solange der Weihnachtslook läuft, trägt auch das Icon den Baum statt des Lime-Balkens (Home-Bildschirm,
+  // Browser-Tab, Hinweis „MEET als App“). Im HTML stehen weiter die normalen Icons – nach der Saison ist ohne Zutun alles beim Alten.
+  if (lookOn) (function icons() {
+    var set = function (sel, attr, v) { var n = document.querySelector(sel); if (n) n.setAttribute(attr, v); };
+    set('link[rel="icon"]', "href", "assets/advent/favicon-512.png");
+    set('link[rel="apple-touch-icon"]', "href", "assets/advent/apple-touch-icon.png");
+    set('link[rel="manifest"]', "href", "manifest-advent.webmanifest");
+    set(".a2hs-icon", "src", "assets/advent/apple-touch-icon.png");
+  })();
+
   // Die App bleibt auf dem Handy oft über Nacht offen: beginnt ein neuer Tag im Advent (auch der erste), neu laden,
   // damit Weihnachtslook und das nächste Türchen da sind. Nur von der Startseite oder dem Kalender aus, nie mitten im Schreiben.
   var loadedOn = A.todayKey();
