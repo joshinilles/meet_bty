@@ -1,5 +1,6 @@
-// Web Push für meet-bty.com – ein Versandweg für drei Richtungen:
+// Web Push für meet-bty.com – ein Versandweg für vier Richtungen:
 //   · an das Gerät, das eine Frage gestellt hat (Antwort ist da)        → wall.mjs pushAnswer()
+//   · an das Gerät, das einen Moment geteilt hat (jemand hat reagiert oder kommentiert) → wall.mjs pushAuthor(), authorPayload
 //   · an die Moderatoren (neuer MEETmoment wartet, neue Frage zum Text)  → notifyModerators(), ausgelöst von submission-created.mjs
 //     (und von wall.mjs ?op=comment: neuer Kommentar auf der Wand wartet)
 //   · an die Jugendlichen, sobald ein Morgen-Video online ist            → notifyDaily(), ausgelöst von video.mjs (publish)
@@ -91,6 +92,27 @@ export const moderatorPayload = {
     body: (name ? name + ', d' : 'D') + 'ieses Gerät bekommt jetzt Bescheid, sobald ein MEETmoment auf Freigabe wartet.',
     url: '/portal/',
     tag: 'meet-mod-test'
+  })
+};
+
+// Nachrichtentexte für die Person, die einen Moment geteilt hat. Tippen öffnet „Meine MEET-Momente“ (/?meine=1).
+// Reaktionen: counts = { Emoji: Anzahl } des Moments – dieselbe Kennung (tag) je Moment, die neuere Nachricht ersetzt die ältere.
+export const authorPayload = {
+  reaction: (mid, counts) => {
+    const keys = Object.keys(counts || {}).sort((a, b) => counts[b] - counts[a]);
+    const total = keys.reduce((n, k) => n + counts[k], 0);
+    return {
+      title: 'Reaktion auf deinen MEETmoment',
+      body: (keys.length ? keys.join(' ') + ' · ' : '') + (total > 1 ? total + ' Reaktionen bisher.' : 'Jemand hat reagiert.'),
+      url: '/?meine=1',
+      tag: 'meet-moment-rx-' + mid
+    };
+  },
+  comment: (k) => ({
+    title: 'Kommentar zu deinem MEETmoment',
+    body: short(k.text, 140) || 'Jemand hat etwas zu deinem MEETmoment geschrieben.',
+    url: '/?meine=1',
+    tag: 'meet-moment-k-' + k.id
   })
 };
 

@@ -16,8 +16,11 @@
 //   POST ?op=questions-done (PIN)                      → { items: erledigte Fragen, neueste zuerst (mit Antwort) }
 //   POST ?op=question-answer, Body {id, answer, by}     → { ok, id }  (Frage beantworten: q/ → qd/, Antwort unter qa/<hash> für den Fragenden; by = Name)
 //   POST ?op=question-done, Body {id}                   → { ok, id }  (Frage ohne Antwort ablegen: q/ → qd/)
-//   POST ?op=subscribe, Body {sub:{endpoint,keys}, questions:[…]} (ohne PIN)
-//        → { ok, n }  Push-Abo für die eigenen offenen Fragen hinterlegen (s/<hash>); bei der Antwort geht eine Push raus
+//   POST ?op=subscribe, Body {sub:{endpoint,keys}, questions:[…], moments:[…]} (ohne PIN)
+//        → { ok, n }  Push-Abo für die eigenen offenen Fragen hinterlegen (s/<hash>); bei der Antwort geht eine Push raus.
+//        moments = Texte der eigenen, geteilten Momente (ms/<hash>): Push, wenn jemand reagiert (höchstens eine je 20 Minuten
+//        und Moment) oder ein Kommentar dazu freigegeben wird. Wer zuerst kommt, behält das Abo – die Person, die den Moment
+//        geteilt hat, meldet sich an, bevor er auf der Wand steht.
 //   POST ?op=mod-subscribe, Body {sub:{endpoint,keys}, name} (PIN)
 //        → { ok, items, pushReady }  dieses Gerät als Moderator anmelden: Push bei neuem MEETmoment / neuer Frage (mod/<hash Endpoint>)
 //   POST ?op=mod-unsubscribe, Body {endpoint} (PIN)  → { ok, items }   Abo dieses Geräts wieder löschen
@@ -30,7 +33,7 @@
 // PIN: Header x-studio-pin = Umgebungsvariable STUDIO_PIN (dieselbe wie im MEET DAILY Studio).
 import { readJson, writeJson, remove, listKeys, readIndex, writeIndex, publicView, normText, textHash, newId,
   updateJson, devHash, readReactions, readComments, reactionCounts, WALL_REACT, COMMENT_MAX } from '../lib/wall-store.mjs';
-import { sendPush, pushReady, cleanSubscription, endpointHash, listModerators, moderatorPayload, notifyModerators } from '../lib/push.mjs';
+import { sendPush, pushReady, cleanSubscription, endpointHash, listModerators, moderatorPayload, notifyModerators, authorPayload } from '../lib/push.mjs';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type, x-studio-pin' };
 const json = (obj, status = 200, extra = {}) =>
@@ -40,6 +43,7 @@ const ID_RE = /^[a-z0-9-]{6,40}$/;
 const PENDING_COMMENTS_MAX = 150;  // so viele Kommentare dürfen insgesamt auf Freigabe warten
 const PENDING_PER_DEVICE = 5;      // und so viele von einem Gerät
 const REACT_PER_MOMENT = 3000;     // Obergrenze je Moment, damit niemand den Speicher füllt
+const REACT_PUSH_EVERY = 20 * 60000; // Reaktionen bündeln: höchstens eine Push je Moment in dieser Zeit
 // Hängt einem Moment an, was andere dazu hinterlassen haben: Reaktionszahlen und freigegebene Kommentare (ohne Geräte-Hash)
 function withSocial(m, rx, kom) {
   const r = reactionCounts(rx[m.id]);
@@ -73,12 +77,20 @@ export default async (req) => {
   // Ohne PIN: Push-Abo für die eigenen Fragen hinterlegen („Sag mir Bescheid, wenn die Antwort da ist“)
   if (op === 'subscribe') {
     const clean = cleanSubscription(body.sub);
-    const qs = Array.isArray(body.questions) ? body.questions.filter((t) => typeof t === 'string' && t.trim()).slice(0, 5) : [];
+    const some = (a) => (Array.isArray(a) ? a.filter((t) => typeof t === 'string' && t.trim()).slice(0, 5) : []);
+    const qs = some(body.questions), ms = some(body.moments);
     if (!clean) return json({ error: 'Push-Abo unvollständig' }, 400);
-    if (!qs.length) return json({ ok: true, n: 0 });
+    if (!qs.length && !ms.length) return json({ ok: true, n: 0 });
     try {
-      await Promise.all(qs.map((t) => writeJson('s/' + textHash(t), { sub: clean, at: new Date().toISOString() })));
-      return json({ ok: true, n: qs.length });
+      const at = new Date().toISOString();
+      await Promise.all(qs.map((t) => writeJson('s/' + textHash(t), { sub: clean, at })));
+      // Eigene Momente: ein fremdes Gerät kann ein bestehendes Abo nicht überschreiben (der Text steht ja später öffentlich auf der Wand)
+      await Promise.all(ms.map(async (t) => {
+        const key = 'ms/' + textHash(t), cur = await readJson(key, null);
+        if (cur && cur.sub && cur.sub.endpoint !== clean.endpoint) return;
+        await writeJson(key, { sub: clean, at, last: (cur && cur.last) || '' });
+      }));
+      return json({ ok: true, n: qs.length + ms.length });
     } catch (e) {
       return json({ error: msg(e) }, 502);
     }
@@ -92,20 +104,25 @@ export default async (req) => {
     if (!mid || rawDev.length < 8 || rawDev.length > 64) return json({ error: 'id oder device fehlt' }, 400);
     const dev = devHash(rawDev);
     try {
-      const ids = new Set((await readIndex()).map((m) => m.id));
+      const idx = await readIndex();
+      const ids = new Set(idx.map((m) => m.id));
       if (!ids.has(mid)) return json({ error: 'Diesen Moment gibt es nicht mehr auf der Wand.' }, 404);
       if (op === 'react') {
         const emoji = typeof body.emoji === 'string' ? body.emoji : '';
         if (emoji && !WALL_REACT.includes(emoji)) return json({ error: 'Dieses Emoji gibt es hier nicht' }, 400);
+        let fresh = false;
         const all = await updateJson('rx.json', {}, (rx) => {
           for (const k of Object.keys(rx)) if (!ids.has(k)) delete rx[k]; // Momente, die nicht mehr auf der Wand sind
           const m = rx[mid] || {};
+          fresh = !!emoji && !m[dev]; // neu dazugekommen (nicht nur das Emoji gewechselt)
           if (!emoji) delete m[dev];
           else if (m[dev] || Object.keys(m).length < REACT_PER_MOMENT) m[dev] = emoji;
           if (Object.keys(m).length) rx[mid] = m; else delete rx[mid];
           return rx;
         });
-        return json({ ok: true, id: mid, r: reactionCounts(all[mid]) });
+        const r = reactionCounts(all[mid]);
+        if (fresh) await pushAuthor(idx.find((m) => m.id === mid), authorPayload.reaction(mid, r), REACT_PUSH_EVERY);
+        return json({ ok: true, id: mid, r });
       }
       const text = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim().slice(0, COMMENT_MAX) : '';
       if (!text) return json({ error: 'Bitte schreib etwas.' }, 400);
@@ -246,7 +263,8 @@ export default async (req) => {
       k.decidedAt = new Date().toISOString();
       await writeJson('kd/' + id, k);
       await remove('kp/' + id);
-      const ids = new Set((await readIndex()).map((m) => m.id));
+      const idx = await readIndex();
+      const ids = new Set(idx.map((m) => m.id));
       await updateJson('comments.json', {}, (all) => {
         for (const mid of Object.keys(all)) if (!ids.has(mid)) delete all[mid]; // Momente, die nicht mehr auf der Wand sind
         const list = (Array.isArray(all[k.mid]) ? all[k.mid] : []).filter((x) => x.id !== id);
@@ -255,7 +273,9 @@ export default async (req) => {
         if (list.length) all[k.mid] = list.slice(-30); else delete all[k.mid];
         return all;
       });
-      return json({ ok: true, id, status: k.status });
+      let pushed = false;
+      if (op === 'comment-approve') pushed = await pushAuthor(idx.find((m) => m.id === k.mid), authorPayload.comment(k), 0);
+      return json({ ok: true, id, status: k.status, pushed });
     }
 
     // Frage beantworten (Antwort landet beim Fragenden) oder ohne Antwort ablegen
@@ -287,7 +307,7 @@ export default async (req) => {
       if (op === 'reject') m.reason = reason;
       await writeJson('d/' + id, m);
       await remove('p/' + id);
-      if (op === 'reject') await writeJson('r/' + textHash(m.text), { reason, decidedAt: m.decidedAt });
+      if (op === 'reject') { await writeJson('r/' + textHash(m.text), { reason, decidedAt: m.decidedAt }); await remove('ms/' + textHash(m.text)); }
       else await remove('r/' + textHash(m.text));
       const idx = (await readIndex()).filter((x) => x.id !== id);
       if (m.status === 'frei') idx.unshift(publicView(m));
@@ -301,6 +321,7 @@ export default async (req) => {
         m.status = 'nein'; m.reason = reason; m.decidedAt = new Date().toISOString();
         await writeJson('d/' + id, m);
         await writeJson('r/' + textHash(m.text), { reason, decidedAt: m.decidedAt });
+        await remove('ms/' + textHash(m.text)); // nicht mehr auf der Wand: auch keine Push mehr dazu
       }
       await writeIndex((await readIndex()).filter((x) => x.id !== id));
       return json({ ok: true, id, status: 'nein' });
@@ -328,5 +349,21 @@ async function pushAnswer(q) {
   });
   if (r.ok || r.gone) await remove(key); // nach dem Versand bzw. wenn das Abo weg ist (App gelöscht, Erlaubnis entzogen)
   return r.ok;
+}
+
+// Sagt dem Gerät Bescheid, das diesen Moment geteilt hat (Abo unter ms/<hash Moment-Text>) – falls es eins hinterlegt hat.
+// every > 0 bündelt: höchstens eine Push in dieser Zeit (Reaktionen); 0 = jede einzeln (Kommentare). Scheitert leise.
+async function pushAuthor(moment, payload, every) {
+  try {
+    if (!moment || !moment.text) return false;
+    const key = 'ms/' + textHash(moment.text);
+    const s = await readJson(key, null);
+    if (!s || !s.sub) return false;
+    if (every && s.last && Date.now() - Date.parse(s.last) < every) return false;
+    const r = await sendPush(s.sub, payload, { ttl: 86400 });
+    if (r.gone) { await remove(key); return false; } // App gelöscht oder Erlaubnis entzogen
+    if (r.ok && every) await writeJson(key, { ...s, last: new Date().toISOString() });
+    return r.ok;
+  } catch (e) { return false; }
 }
 export const config = { path: '/.netlify/functions/wall' };

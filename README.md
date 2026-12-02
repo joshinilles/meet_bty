@@ -173,6 +173,12 @@ Ablauf im Hintergrund:
   **Freigabe** im Reiter „Wartet“ der Freigabeseite (mit dem Moment, zu dem er gehört): „Freigeben“ schreibt ihn nach `comments.json`,
   „Nicht zeigen“ legt ihn ohne Begründung ab (das Gerät zeigt zwei Tage „diesmal nicht auf der Wand“). Freigegebene Kommentare stehen im Reiter
   „Auf der Wand“ unter dem Moment und lassen sich dort „Entfernen“. Grenzen: 5 wartende Kommentare je Gerät, 150 insgesamt.
+- *Bescheid für die Person, die den Moment geteilt hat:* Der Knopf „Mein MEET-Moment“ auf der Startseite zeigt „n neu“, sobald seit dem letzten
+  Blick Reaktionen oder Kommentare dazugekommen sind (`meet:wall-resp-seen` merkt sich je Moment, wie viel schon gesehen wurde). Dazu auf Wunsch
+  eine Push: Nach dem Teilen eines Moments für die Wand bietet der Danke-Screen „Sag mir Bescheid, wenn jemand reagiert“ an (`meet:push-moment`);
+  `?op=subscribe` mit `moments:[Text]` legt das Abo unter `ms/<Hash des Textes>` ab (wer zuerst kommt, behält es). Push bei einer neuen Reaktion –
+  höchstens eine je 20 Minuten und Moment, mit dem Stand aller Reaktionen – und bei jedem freigegebenen Kommentar; Tippen öffnet
+  „Meine MEET-Momente“ (`/?meine=1`). Auf dem iPhone nur, wenn MEET auf dem Home-Bildschirm liegt.
 - Die Wand liefert beides mit (`r` = Zahlen je Emoji, `c` = freigegebene Kommentare). Eigene Momente zeigen Reaktionen und Kommentare der anderen
   ohne Knöpfe – auf der Wand und unter „Meine MEET-Momente“. Nimmt man einen Moment von der Wand, verschwinden seine Reaktionen und Kommentare mit.
 

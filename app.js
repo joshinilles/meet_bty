@@ -306,7 +306,7 @@
         if (wantsWall) rememberOwn(text, cfg.passage);
         if (state.mode === "moment") { rememberMine(text, cfg.passage, wantsWall); unlockWall(); }
         if (state.mode === "question") rememberAsk(text, cfg.passage);
-        onSent(state.mode);
+        onSent(state.mode, wantsWall);
       })
       .catch(function (err) {
         console.warn("[MEET] Versand fehlgeschlagen:", err);
@@ -320,7 +320,7 @@
       });
   });
 
-  function onSent(mode) {
+  function onSent(mode, onWall) {
     var c = COPY[mode];
     var n = el.name.value.trim();
     el.sentKicker.textContent = c.sentKicker;
@@ -331,7 +331,7 @@
     el.text.blur();
     el.wall.checked = false;
     el.goWall.hidden = mode !== "moment"; // die Wand gibt es nur nach einem geteilten MEET-Moment
-    showPushOffer(mode === "question");
+    showPushOffer(mode === "question" ? "question" : mode === "moment" && onWall ? "moment" : "");
     show("done", "fwd");
     try { history.replaceState({ screen: "done" }, ""); } catch (e) {}
   }
@@ -340,15 +340,34 @@
 
   var WALL_URL = "/.netlify/functions/wall";
 
-  // ---- Push-Benachrichtigung: „Sag mir Bescheid, wenn die Antwort da ist“ ----
+  // ---- Push-Benachrichtigung: „Sag mir Bescheid, wenn die Antwort da ist“ (nach einer Frage) und
+  //      „Sag mir Bescheid, wenn jemand reagiert“ (nach einem Moment, der auf die MEET WALL geht) ----
   // Geht nur, wo der Browser Web Push kann; auf dem iPhone erst, wenn MEET auf dem Home-Bildschirm liegt.
   var PUSH_KEY = "meet:push"; // "ja" = dieses Gerät hat Push erlaubt und ein Abo hinterlegt
+  var PUSH_MOMENT_KEY = "meet:push-moment"; // "ja" = Bescheid bei Reaktionen und Kommentaren zum eigenen Moment gewünscht
   var pushOk = !!(window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && cfg.pushKey);
   var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || "");
   var standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
   var swReady = pushOk ? navigator.serviceWorker.register("/sw.js").then(function () { return navigator.serviceWorker.ready; }).catch(function () { pushOk = false; return null; }) : Promise.resolve(null);
+  var PUSH_COPY = {
+    question: {
+      ask: "Sag mir Bescheid, wenn die Antwort da ist",
+      ok: "Wir sagen dir Bescheid, sobald die Antwort da ist.",
+      home: "Leg MEET auf deinen Home-Bildschirm, dann können wir dir Bescheid sagen, sobald die Antwort da ist.",
+      off: "Benachrichtigungen sind für MEET ausgeschaltet. Die Antwort findest du trotzdem hier unter „Deine Frage“.",
+      fail: "Das hat gerade nicht geklappt. Die Antwort findest du trotzdem hier unter „Deine Frage“."
+    },
+    moment: {
+      ask: "Sag mir Bescheid, wenn jemand reagiert",
+      ok: "Wir sagen dir Bescheid, wenn jemand auf deinen Moment reagiert.",
+      home: "Leg MEET auf deinen Home-Bildschirm, dann können wir dir Bescheid sagen, wenn jemand auf deinen Moment reagiert.",
+      off: "Benachrichtigungen sind für MEET ausgeschaltet. Reaktionen findest du trotzdem unter „Mein MEET-Moment“.",
+      fail: "Das hat gerade nicht geklappt. Reaktionen findest du trotzdem unter „Mein MEET-Moment“."
+    }
+  };
+  var pushKind = "question";
 
-  function pushRemembered() { try { return localStorage.getItem(PUSH_KEY) === "ja"; } catch (e) { return false; } }
+  function pushRemembered(kind) { try { return localStorage.getItem(kind === "moment" ? PUSH_MOMENT_KEY : PUSH_KEY) === "ja"; } catch (e) { return false; } }
   function b64ToBytes(b64) {
     var pad = "=".repeat((4 - b64.length % 4) % 4);
     var raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
@@ -356,8 +375,9 @@
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
-  // Abo holen (oder anlegen) und für die offenen Fragen dieses Geräts hinterlegen
-  function subscribePush() {
+  // Abo holen (oder anlegen) und für die offenen Fragen dieses Geräts hinterlegen – und, wenn gewünscht (kind "moment" oder
+  // früher schon zugestimmt), für die eigenen Momente, die auf die MEET WALL gehen
+  function subscribePush(kind) {
     return swReady.then(function (reg) {
       if (!reg) throw new Error("kein Service Worker");
       return reg.pushManager.getSubscription().then(function (sub) {
@@ -365,30 +385,34 @@
       });
     }).then(function (sub) {
       var open = readAsks().filter(function (q) { return q.status !== "beantwortet"; }).map(function (q) { return q.text; });
+      var moments = kind === "moment" || pushRemembered("moment") ? readOwn().filter(function (o) { return o.status !== "nein"; }).map(function (o) { return o.text; }) : [];
       return fetch(WALL_URL + "?op=subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ sub: sub.toJSON ? sub.toJSON() : sub, questions: open })
+        body: JSON.stringify({ sub: sub.toJSON ? sub.toJSON() : sub, questions: open, moments: moments })
       }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
-    }).then(function () { try { localStorage.setItem(PUSH_KEY, "ja"); } catch (e) {} return true; });
+    }).then(function () { try { localStorage.setItem(kind === "moment" ? PUSH_MOMENT_KEY : PUSH_KEY, "ja"); } catch (e) {} return true; });
   }
-  function showPushOffer(on) {
+  // kind: "question" (nach einer Frage), "moment" (nach einem Moment für die Wand) oder "" (nichts anbieten)
+  function showPushOffer(kind) {
+    var c = PUSH_COPY[kind] || PUSH_COPY.question;
+    pushKind = kind || "question";
     el.pushBox.hidden = true;
     el.pushHint.hidden = true;
     el.pushAsk.hidden = false;
     el.pushAsk.classList.remove("is-on");
     el.pushAsk.disabled = false;
-    el.pushAsk.textContent = "Sag mir Bescheid, wenn die Antwort da ist";
-    if (!on) return;
+    el.pushAsk.textContent = c.ask;
+    if (!kind) return;
     if (pushOk) {
       if (Notification.permission === "denied") return;
       el.pushBox.hidden = false;
-      if (Notification.permission === "granted" && pushRemembered()) {
-        // Gerät hat schon zugestimmt: neue Frage still mit anmelden
+      if (Notification.permission === "granted" && pushRemembered(kind)) {
+        // Gerät hat schon zugestimmt: neue Frage / neuen Moment still mit anmelden
         el.pushAsk.hidden = true;
-        el.pushHint.textContent = "Wir sagen dir Bescheid, sobald die Antwort da ist.";
+        el.pushHint.textContent = c.ok;
         el.pushHint.hidden = false;
-        subscribePush().catch(function () {});
+        subscribePush(kind).catch(function () {});
       }
       return;
     }
@@ -396,26 +420,25 @@
       // Safari auf dem iPhone kann Push erst als App auf dem Home-Bildschirm
       el.pushBox.hidden = false;
       el.pushAsk.hidden = true;
-      el.pushHint.textContent = "Leg MEET auf deinen Home-Bildschirm, dann können wir dir Bescheid sagen, sobald die Antwort da ist.";
+      el.pushHint.textContent = c.home;
       el.pushHint.hidden = false;
     }
   }
   el.pushAsk.addEventListener("click", function () {
+    var kind = pushKind, c = PUSH_COPY[kind] || PUSH_COPY.question;
     el.pushAsk.disabled = true;
     el.pushAsk.textContent = "Einen Moment …";
     Promise.resolve(Notification.requestPermission()).then(function (perm) {
       if (perm !== "granted") throw new Error("keine Erlaubnis");
-      return subscribePush();
+      return subscribePush(kind);
     }).then(function () {
       el.pushAsk.hidden = true;
-      el.pushHint.textContent = "Wir sagen dir Bescheid, sobald die Antwort da ist.";
+      el.pushHint.textContent = c.ok;
       el.pushHint.hidden = false;
     }).catch(function (err) {
       console.warn("[MEET] Push nicht eingerichtet:", err);
       el.pushAsk.hidden = true;
-      el.pushHint.textContent = Notification.permission === "denied"
-        ? "Benachrichtigungen sind für MEET ausgeschaltet. Die Antwort findest du trotzdem hier unter „Deine Frage“."
-        : "Das hat gerade nicht geklappt. Die Antwort findest du trotzdem hier unter „Deine Frage“.";
+      el.pushHint.textContent = Notification.permission === "denied" ? c.off : c.fail;
       el.pushHint.hidden = false;
     });
   });
@@ -559,6 +582,8 @@
         wallState.stale = false;
         try { localStorage.setItem(LIST_KEY, JSON.stringify({ items: wallState.items, at: Date.now() })); } catch (e) {}
         updateHomeWall();
+        if (state.screen === "mine") { renderMine(); markRespSeen(); }
+        updateHomeMine();
         return wallState.items;
       })
       .catch(function (err) {
@@ -686,7 +711,7 @@
       why.textContent = (e.own.reason || "Diesmal passt er nicht auf die Wand.") + " Danke trotzdem fürs Teilen, wir haben ihn gelesen.";
       c.appendChild(why);
     }
-    if (e.live && e.id) social(c, e, true); // was andere dazu hinterlassen haben – nur ansehen
+    if (e.live && e.id) { social(c, e, true); if (state.screen === "wall") markRespSeen(e.id); } // was andere dazu hinterlassen haben – nur ansehen
     return c;
   }
 
@@ -1066,9 +1091,33 @@
     try { localStorage.setItem(MINE_KEY, JSON.stringify(list.slice(0, MINE_MAX))); } catch (e) {}
     updateHomeMine();
   }
-  // Knopf auf der Startseite „Mein MEET-Moment“: Badge, wenn seit dem letzten Blick auf die Pinnwand Antworten auf Fragen gekommen sind
+  // ---- Neues zum eigenen Moment: Reaktionen und Kommentare der anderen seit dem letzten Blick. Das Gerät kennt seine geteilten
+  //      Momente am Wortlaut und merkt sich je Moment, wie viel es schon gesehen hat (Reaktionen + Kommentare zusammen). ----
+  var RESP_SEEN_KEY = "meet:wall-resp-seen";
+  function respTotal(m) { var n = (m.c || []).length, r = m.r || {}; Object.keys(r).forEach(function (k) { n += r[k] || 0; }); return n; }
+  function ownLive() {
+    var texts = {};
+    readOwn().forEach(function (o) { texts[o.text] = true; });
+    readMine().forEach(function (m) { if (m.wall) texts[m.text] = true; });
+    return wallState.items.filter(function (m) { return texts[m.text] === true; });
+  }
+  function readRespSeen() { try { var v = JSON.parse(localStorage.getItem(RESP_SEEN_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
+  function freshResponses() {
+    var seen = readRespSeen(), n = 0;
+    ownLive().forEach(function (m) { n += Math.max(0, respTotal(m) - (seen[m.id] || 0)); });
+    return n;
+  }
+  // Gesehen: alle eigenen Momente (eigene Pinnwand geöffnet) oder nur einer (seine Karte hängt gerade sichtbar an der Wand)
+  function markRespSeen(id) {
+    var seen = readRespSeen(), live = ownLive(), keep = {};
+    live.forEach(function (m) { keep[m.id] = !id || m.id === id ? respTotal(m) : (seen[m.id] || 0); });
+    try { localStorage.setItem(RESP_SEEN_KEY, JSON.stringify(keep)); } catch (e) {}
+    updateHomeMine();
+  }
+  // Knopf auf der Startseite „Mein MEET-Moment“: Badge, wenn seit dem letzten Blick auf die Pinnwand Antworten auf Fragen
+  // oder Reaktionen und Kommentare zum eigenen Moment gekommen sind
   function updateHomeMine() {
-    var fresh = freshAnswers();
+    var fresh = freshAnswers() + freshResponses();
     el.goMomentBadge.hidden = !fresh;
     el.goMomentBadge.textContent = fresh + " neu";
   }
@@ -1127,7 +1176,7 @@
     show("mine", fromHistory ? "back" : "fwd");
     if (!fromHistory) { try { history.pushState({ screen: "mine" }, ""); } catch (e) {} }
     try { localStorage.setItem(ASK_SEEN_KEY, new Date().toISOString()); } catch (e) {}
-    el.goMomentBadge.hidden = true;
+    markRespSeen();
   }
   el.mineWrite.addEventListener("click", function () { goWrite("moment"); });
   el.mineAgain.addEventListener("click", function () { goWrite("moment"); });
@@ -1501,6 +1550,10 @@
   };
 
   setMode("moment");
+  // Aus der Push „Reaktion auf deinen MEETmoment“ getippt: /?meine=1 öffnet gleich die eigene Pinnwand
+  try {
+    if (new URLSearchParams(location.search).get("meine")) { history.replaceState(null, "", location.pathname); goMine(); }
+  } catch (e) {}
   updateHomeWall();
   renderAsks();
   checkAsks();

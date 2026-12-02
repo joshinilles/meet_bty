@@ -1,6 +1,7 @@
 /* MEET · meet-bty.com – Service Worker nur für Push-Benachrichtigungen
    (keine Offline-Kopie der Seite, damit nie ein alter Stand hängen bleibt).
-   Eine Push kommt, wenn eine Frage zum Text beantwortet wurde (Tippen öffnet die Startseite mit „Deine Frage“) –
+   Eine Push kommt, wenn eine Frage zum Text beantwortet wurde (Tippen öffnet die Startseite mit „Deine Frage“),
+   wenn jemand auf den eigenen Moment reagiert oder ihn kommentiert hat (Tippen öffnet „Meine MEET-Momente“) –
    oder, auf den Geräten der Moderatoren, wenn ein neuer MEETmoment auf Freigabe wartet (Tippen öffnet das Portal). */
 self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
